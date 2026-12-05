@@ -542,7 +542,31 @@ const _homingPrev = new THREE.Vector3();
 const _prevBallPos = new THREE.Vector3();
 const FENCE_R = 95;            // 外野フェンスまでの距離
 const FENCE_TOP_CLEAR = 4.9;   // フェンス4.2m＋ラバー上端4.5m＋余裕（ラバーをはっきり越えた打球だけホームラン）
-let hrFlightActive = false;     // ホームラン後もボールをスタンドへ飛ばし続ける（フェンス上で止まって見えないように）
+let hrFlightActive = false;
+let bounceActive = false;       // ヒット・ゴロ・ファウル・フェンス直撃のあと、ボールを1〜2秒弾ませる
+let bounceTimer = 0;
+// 着地・フェンス直撃のあとの「跳ね返り・弾み」を開始する
+function startBallBounce(fromFence) {
+    if (fromFence) {
+        // フェンスで跳ね返る：外向きの速さを反転して弱める
+        const r = Math.hypot(ballPos.x, ballPos.z) || 1;
+        const nx = ballPos.x / r, nz = ballPos.z / r;
+        const vr = hitVel.x * nx + hitVel.z * nz;
+        if (vr > 0) {
+            hitVel.x -= 1.35 * vr * nx;
+            hitVel.z -= 1.35 * vr * nz;
+        }
+        hitVel.x *= 0.7;
+        hitVel.z *= 0.7;
+    } else {
+        // 地面で弾む：縦は跳ね上がり、横は少し減速
+        hitVel.y = Math.abs(hitVel.y) * 0.42;
+        hitVel.x *= 0.62;
+        hitVel.z *= 0.62;
+    }
+    bounceTimer = 1.8;
+    bounceActive = true;
+}     // ホームラン後もボールをスタンドへ飛ばし続ける（フェンス上で止まって見えないように）
 
 // Three.js シーン要素
 let scene, camera, renderer;
@@ -2162,8 +2186,10 @@ const _camTarget = new THREE.Vector3();
 function followBallCamera(dt) {
     let ux, uz;
     const r = Math.hypot(ballPos.x, ballPos.z);
-    if (boardHoming.active && r > 3) {
-        ux = ballPos.x / r; uz = ballPos.z / r;          // 曲がる打球はその時点の方向
+    if ((boardHoming.active || bounceActive) && r > 3) {
+        // 曲がる打球・跳ね返る打球は「ホーム→ボール」の向き。
+        // （跳ね返りでボールの進む向きが逆になっても、カメラがフェンスの外へ回り込まないように）
+        ux = ballPos.x / r; uz = ballPos.z / r;
     } else {
         const hv = Math.hypot(hitVel.x, hitVel.z) || 1;  // まっすぐ飛ぶ打球は打ち出し方向
         ux = hitVel.x / hv; uz = hitVel.z / hv;
@@ -2757,6 +2783,7 @@ function finishPitch(resultType, titleText, subText, points, speechCat) {
         setBallFire(false);
         boardHoming.active = false;
         hrFlightActive = false;
+        bounceActive = false;
 
         if (ballsLeft <= 0) {
             if (tokonActive) setTokonMode(false);
@@ -3293,6 +3320,7 @@ function animate(time) {
                 ballMesh.position.copy(ballPos);
                 playSound('fence');
                 showLandingMarker(ballPos.x, ballPos.z, crossFair);
+                startBallBounce(true);
                 if (!crossFair) {
                     finishPitch('MISS', 'ファウル！', 'ファウルゾーンのフェンスに直撃 (1球消費)', 0, 'foul');
                 } else {
@@ -3309,6 +3337,7 @@ function animate(time) {
             // 落下地点の距離（ファウル/フェアも落下地点で判定）
             const finalDist = Math.round(Math.hypot(ballPos.x, ballPos.z));
             showLandingMarker(ballPos.x, ballPos.z, isFair);
+            startBallBounce(false);
 
             if (!isFair) {
                 finishPitch('MISS', 'ファウル！', `飛距離 ${finalDist}m (ノーカウント扱い1球消費)`, 0, 'foul');
@@ -3335,6 +3364,42 @@ function animate(time) {
             ballMesh.visible = false;
             ballShadowMesh.visible = false;
         }
+    }
+
+    // 3.6 着地・フェンス直撃のあと：1〜2秒だけ弾んで転がる
+    if (bounceActive && currentState === GAME_STATE.RESULT) {
+        bounceTimer -= dt;
+        hitVel.y += hitGravity * dt;
+        ballPos.addScaledVector(hitVel, dt);
+        if (ballPos.y <= 0.05) {
+            ballPos.y = 0.05;
+            if (hitVel.y < -1.0) {
+                // まだ勢いがある：もう一度弾む
+                hitVel.y = -hitVel.y * 0.45;
+                hitVel.x *= 0.72;
+                hitVel.z *= 0.72;
+            } else {
+                // 勢いがなくなったら地面を転がって止まる
+                hitVel.y = 0;
+                const f = Math.max(0, 1 - 2.2 * dt);
+                hitVel.x *= f;
+                hitVel.z *= f;
+            }
+        }
+        // 外野フェンスを突き抜けないように跳ね返す
+        const rr = Math.hypot(ballPos.x, ballPos.z);
+        if (rr > 94.6 && ballPos.y < 4.2) {
+            ballPos.x *= 94.6 / rr;
+            ballPos.z *= 94.6 / rr;
+            const nx = ballPos.x / 94.6, nz = ballPos.z / 94.6;
+            const vr = hitVel.x * nx + hitVel.z * nz;
+            if (vr > 0) { hitVel.x -= 1.35 * vr * nx; hitVel.z -= 1.35 * vr * nz; }
+        }
+        ballMesh.position.copy(ballPos);
+        ballMesh.rotation.x += Math.hypot(hitVel.x, hitVel.z) * dt * 8;
+        ballShadowMesh.position.set(ballPos.x, 0.03, ballPos.z);
+        followBallCamera(dt);
+        if (bounceTimer <= 0) bounceActive = false;
     }
 
     // 4. 花火パーティクル更新
