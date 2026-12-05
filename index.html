@@ -2933,7 +2933,9 @@ function showResultModal() {
     document.getElementById('modal-desc').classList.add('hidden');
     document.getElementById('result-summary').classList.remove('hidden');
     document.getElementById('start-game-btn').textContent = '練習する';
-    document.getElementById('modal-overlay').classList.remove('hidden');
+    const modal = document.getElementById('modal-overlay');
+    modal.classList.remove('hidden');
+    modal.style.display = '';
 }
 
 function resetGame(level) {
@@ -2956,7 +2958,9 @@ function resetGame(level) {
     setBallFire(false);
     setTokonMode(false);
 
-    document.getElementById('modal-overlay').classList.add('hidden');
+    const modal = document.getElementById('modal-overlay');
+    modal.classList.add('hidden');
+    modal.style.display = 'none';
     document.getElementById('pitch-announce').classList.add('hidden');
     const pitchBtn = document.getElementById('pitch-btn');
     pitchBtn.disabled = false;
@@ -3779,12 +3783,36 @@ function setupDemoMode() {
     });
 }
 
-// 初期化実行
+// エラーが起きたら画面の下に表示する（原因を確認しやすくするため）
+function showErrorBox(msg) {
+    let box = document.getElementById('error-box');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'error-box';
+        // 画面の上に表示し、下にあるボタンの操作をじゃましない（pointer-events: none）
+        box.style.cssText = 'position:fixed;left:8px;right:8px;top:8px;z-index:9999;background:rgba(127,29,29,0.92);color:#fff;' +
+            'font:12px/1.5 monospace;padding:8px 10px;border:2px solid #fca5a5;border-radius:8px;white-space:pre-wrap;max-height:30vh;overflow:hidden;pointer-events:none;';
+        document.body.appendChild(box);
+    }
+    box.textContent += '⚠ エラー: ' + msg + '\n';
+}
+window.addEventListener('error', (e) => showErrorBox((e.message || e.error) + (e.lineno ? ` (${e.lineno}行目)` : '')));
+window.addEventListener('unhandledrejection', (e) => showErrorBox(String(e.reason)));
+
+// 初期化実行：ボタンの操作を先に登録し、3D画面の準備で問題が起きてもボタンが動かなくならないようにする
 window.onload = function () {
-    initThree();
-    setupControls();
-    setupDemoMode();
-    requestAnimationFrame(animate);
+    try {
+        setupControls();
+    } catch (e) {
+        showErrorBox('ボタンの準備に失敗: ' + e.message);
+    }
+    try {
+        initThree();
+        setupDemoMode();
+        requestAnimationFrame(animate);
+    } catch (e) {
+        showErrorBox('3D画面の準備に失敗: ' + e.message);
+    }
 };
 </script>
 </body>
