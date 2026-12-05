@@ -275,9 +275,10 @@
         </div>
 
         <!-- ガキ大将の吹き出しメッセージ -->
-        <div id="gian-speech" class="absolute bottom-20 sm:bottom-52 left-3 sm:left-10 pawapuro-panel px-3 sm:px-5 py-1.5 sm:py-2.5 text-white pointer-events-none transition-opacity duration-300 opacity-0" style="width: min(25rem, calc(100vw - 2rem));">
+        <div id="gian-speech" class="absolute bottom-20 sm:bottom-52 left-3 sm:left-10 pawapuro-panel px-3 sm:px-5 py-1.5 sm:py-2.5 text-white pointer-events-none transition-opacity duration-300 opacity-0" style="width: max-content; max-width: calc(100vw - 1.5rem);">
             <div class="text-xs font-bold text-orange-400 mb-0.5">ガキ大将</div>
-            <div id="gian-speech-text" class="text-xs sm:text-base font-bold leading-snug">「おれの打球は誰にも止められねえぞ！」</div>
+            <!-- 一番長いセリフ（31文字）でも1行に収まるよう、画面幅に合わせて文字サイズを決める -->
+            <div id="gian-speech-text" class="font-bold leading-snug whitespace-nowrap" style="font-size: clamp(9px, calc((100vw - 64px) / 31.5), 16px);">「おれの打球は誰にも止められねえぞ！」</div>
         </div>
 
         <!-- 操作ガイド（プレイ中画面下部） -->
@@ -2105,7 +2106,6 @@ function updateBoardHoming(dt) {
     // 軌道が曲がる瞬間に火花
     if (!h.bent && t >= 0.5) {
         h.bent = true;
-        playSound('homing');
         for (let i = 0; i < 30; i++) {
             emitFire(ballPos.x, ballPos.y, ballPos.z, { spread: 0.3, jitter: 7, up: 0, life: 0.6, size: 0.45 });
         }

@@ -104,6 +104,6 @@ URLの後ろに `?demo=…` を付けて開くと、10球終了後の花火演�
 
 | 見たい演出 | URL |
 |---|---|
-| パーフェクト（10本） | https://terahub1.github.io/homerun-game/?demo=perfect |
-| 6〜9本（花火3発） | https://terahub1.github.io/homerun-game/?demo=7 |
 | 5本（花火1発） | https://terahub1.github.io/homerun-game/?demo=5 |
+| 6〜9本（花火3発） | https://terahub1.github.io/homerun-game/?demo=7 |
+| パーフェクト（10本） | https://terahub1.github.io/homerun-game/?demo=perfect |
