@@ -2248,6 +2248,20 @@ function followBallCamera(dt) {
     camera.lookAt(ballPos.x + ux * 8, Math.max(1.0, ballPos.y), ballPos.z + uz * 8);
 }
 
+// --- タイミング判定 ---
+// 基準の速さ（m/秒）。ジャスト（±0.4m相当）＝ ±約0.027秒、当たる範囲（-1.45〜+1.05m相当）＝ 約-0.1〜+0.07秒
+const TIMING_REF_SPEED = 15;
+let lastFrameWall = 0;
+function getTimingZ() {
+    // ボールの今の速さ（ホームベースへ向かう向き）
+    const vz = (pitchTargetPos.z - pitchStartPos.z) / Math.max(0.05, pitchDuration);
+    // クリックは画面の更新の合間にも起きるので、前の画面から経った時間ぶんボールを先に進めて考える
+    const sinceFrame = lastFrameWall ? Math.min(0.05, (performance.now() - lastFrameWall) / 1000) : 0;
+    const zNow = ballPos.z + vz * sinceFrame;
+    const timeErr = zNow / vz;           // マイナス＝早い、プラス＝遅い（秒）
+    return timeErr * TIMING_REF_SPEED;
+}
+
 // --- スイング＆ミート判定 ---
 function triggerSwing() {
     if (isSwinging) return;
@@ -2278,7 +2292,8 @@ function triggerSwing() {
             swingTiming = 'late'; // ボールが通過した後のスイング
             swingCanHit = false;
         } else {
-            swingTiming = ballPos.z < -1.45 ? 'early' : ballPos.z > 1.05 ? 'late' : 'miss';
+            const tz = getTimingZ();
+            swingTiming = tz < -1.45 ? 'early' : tz > 1.05 ? 'late' : 'miss';
             swingCanHit = !evaluateHit();
         }
     } else if (currentState === GAME_STATE.IDLE) {
@@ -2434,7 +2449,10 @@ function resetBatterPose() {
 
 function evaluateHit() {
     // ボールの現在Z位置（0がホームベース中央、ガキ大将のバット通過面）
-    const zDiff = ballPos.z;
+    // タイミングは「ボールがホームベースに届く時刻とのずれ（秒）」で判定する。
+    // 距離で判定すると、速い球ほど“当たりの良いタイミング”が短くなり、160km/hでは約0.01秒しかなかった。
+    // ずれ（秒）を基準の速さ TIMING_REF_SPEED に掛けて、従来の距離の目安（ジャスト±0.4mなど）にそろえる
+    const zDiff = getTimingZ();
     // 前後タイミング許容幅（広め）。早い・遅いタイミングではファウルや引っ張り/流し打ちになる
     if (zDiff < -1.45 || zDiff > 1.05) return false;
 
@@ -3267,6 +3285,7 @@ function animate(time) {
 
     const dt = lastTime ? Math.min((time - lastTime) / 1000, 0.05) : 0.016;
     lastTime = time;
+    lastFrameWall = performance.now();
 
     // 1. スイング。逆算済みの軌道で、SWING_CONTACT_T の瞬間にバットの芯がカーソル位置を通過する
     if (isSwinging) {
@@ -3354,11 +3373,16 @@ function animate(time) {
 
         // キャッチャーミット位置を通過したら、少しだけ猶予を置いて見逃し・空振りを確定
         // （速球だと通過が一瞬なので、わずかに遅れたクリックも「スイング」として数える）
+        // 見た目：捕手の位置を過ぎたボールは消す
         if (ballPos.z > 1.35) {
             ballMesh.visible = false;
             ballShadowMesh.visible = false;
             setPitchMarkerOpacity(0);
             pitchMarkerMesh.scale.setScalar(1.0);
+        }
+        // 判定：通過したかどうかも「時間」で決める（速い球でも、少し遅れたスイングを受け付ける幅を同じにする）
+        const vzNow = (pitchTargetPos.z - pitchStartPos.z) / Math.max(0.05, pitchDuration);
+        if (ballPos.z / vzNow * TIMING_REF_SPEED > 1.35) {
             if (pitchPassTimer < 0) pitchPassTimer = 0;
             pitchPassTimer += dt;
             if (pitchPassTimer >= 0.25) {
