@@ -366,8 +366,8 @@
                         <div class="flex items-center justify-between bg-slate-900/70 px-2 py-1 rounded">
                             <span>投手:</span>
                             <select id="modal-pitcher-hand" class="bg-transparent text-orange-300 font-bold focus:outline-none">
-                                <option value="right">右投げ</option>
                                 <option value="left">左投げ</option>
+                                <option value="right">右投げ</option>
                             </select>
                         </div>
                         <div class="flex items-center justify-between bg-slate-900/70 px-2 py-1 rounded">
@@ -460,7 +460,7 @@ const PRACTICE_LEVELS = {
 let practiceLevel = null;
 let selectedPitchType = 'straight';
 let activePitchType = 'straight';
-let pitcherHand = 'right'; // 'right' | 'left'
+let pitcherHand = 'left'; // 'right' | 'left'（デフォルトは左投手）
 let batterSide = 'right';  // 'right' | 'left'
 let lockOnEnabled = true;  // ロックオン（ミートポイント自動補正）
 let breakPointEnabled = false; // 変化球ミートポイント表示（最終到達点を白い点線で表示）
@@ -572,6 +572,12 @@ function startBallBounce(fromFence) {
 let scene, camera, renderer;
 let gianGroup, gianHeadGroup, batPivot, leftArm, rightArm;
 let machineArmGroup, machineLeftArmGroup, heldBallMesh;
+let machineBodyGroup = null, robotHeadRef = null, robotEyeMat = null;
+// 投球開始ボタンからボールを放すまでの時間（秒）。子どもでも構えが間に合うよう長めに
+const WINDUP_TIME = 2.4;
+const MARKER_SHOW_AT = 1.4;   // 〇マーカーを出し始める時刻（秒）。投げる約1秒前
+// マウンド上のロボットの位置：左投手はマウンドの右寄り、右投手は左寄り（キャッチャー視点）
+const MOUND_SHIFT = 0.45;
 let machineDisplayCanvas = null, machineDisplayTex = null;
 
 // ピッチングロボの胸のLCDに球速を表示
@@ -899,6 +905,7 @@ function buildStadium() {
     const robotTireMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.8 });
     const robotVisorMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.4 });
     const robotLedMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+    robotEyeMat = robotLedMat;
     const robotAccentMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.4, roughness: 0.3 });
     const gloveMat = new THREE.MeshStandardMaterial({ color: 0x9a5b2e, roughness: 0.6 });
 
@@ -1032,6 +1039,7 @@ function buildStadium() {
     hopperRim.rotation.x = Math.PI / 2 - 0.35;
     robotHead.add(hopperRim);
     machineGroup.add(robotHead);
+    robotHeadRef = robotHead;
 
     // 4. 投球アーム（関節付きのメカアーム。投げる腕の先はグローブでボールを持つ）
     function createRobotPitchArm(isThrowingArm) {
@@ -1092,6 +1100,7 @@ function buildStadium() {
     machineGroup.add(machineLeftArmGroup);
 
     scene.add(machineGroup);
+    machineBodyGroup = machineGroup;
 
     // 外野フェンス（半径 95m）
     const fenceRadius = 95;
@@ -1699,6 +1708,12 @@ function applyPitcherHand() {
     if (heldBallMesh) {
         heldBallMesh.visible = true;
     }
+    if (machineBodyGroup) {
+        machineBodyGroup.rotation.x = 0;
+        machineBodyGroup.position.x = (isRight ? -1 : 1) * MOUND_SHIFT;
+    }
+    if (robotHeadRef) robotHeadRef.rotation.x = 0;
+    if (robotEyeMat) robotEyeMat.color.setHex(0x67e8f9);
     const rBtn = document.getElementById('pitcher-right-btn');
     const lBtn = document.getElementById('pitcher-left-btn');
     const mSel = document.getElementById('modal-pitcher-hand');
@@ -2219,14 +2234,14 @@ function triggerSwing() {
     setGianExpression('shout', 1.0);
     prepareSwing();
 
-    if ((currentState === GAME_STATE.PITCHING || currentState === GAME_STATE.WINDUP) && !hasSwungThisPitch) {
-        // 投球動作中・投球中・通過直後のスイングはすべて「スイングした」と数える
+    if (currentState === GAME_STATE.WINDUP) {
+        // ピッチャーが投げる前のスイングは素振り扱い（空振りにしない）
+        playSound('swing');
+    } else if (currentState === GAME_STATE.PITCHING && !hasSwungThisPitch) {
+        // 投球中・通過直後のスイングは「スイングした」と数える
         hasSwungThisPitch = true;
         playSound('swing');
-        if (currentState === GAME_STATE.WINDUP) {
-            swingTiming = 'early';
-            swingCanHit = false;
-        } else if (pitchPassTimer >= 0) {
+        if (pitchPassTimer >= 0) {
             swingTiming = 'late'; // ボールが通過した後のスイング
             swingCanHit = false;
         } else {
@@ -2575,7 +2590,15 @@ function startPitch() {
 
     // 球速に応じた変化量スケール（80km/hでは控えめ 0.42倍、160km/hでは鋭く大きく 1.05倍）
     // 80km/hではキレを小さく(0.18倍)、160km/hは従来どおり(1.05倍)。間は球速に応じてなめらかに増える
-    const breakScale = 0.18 + Math.pow(speedRatio, 1.2) * 0.87;
+    let breakScale = 0.18 + Math.pow(speedRatio, 1.2) * 0.87;
+
+    // 右投手×右打者・左投手×左打者は、少しだけ打者に不利にする：
+    //  リリースを外側（打者の背中側）へ広げて角度をつけ、変化球も少しだけ大きく逃げる
+    const sameSide = isSameSideMatchup();
+    const relSign = pitcherHand === 'right' ? -1 : 1;
+    // ロボットのマウンド上の位置（左投手は右寄り・右投手は左寄り）＋投げる腕の位置からボールを放す
+    pitchStartPos.set(relSign * (MOUND_SHIFT + (sameSide ? 0.95 : 0.62)), 1.92, -18.1);
+    if (sameSide) breakScale *= 1.12;
 
     // 右投手(+1)と左投手(-1)で横変化の向きを反転
     // 右投手のスライダーはキャッチャー視点で左から右(+X: 右打者の外角方向)へ曲がり、左投手はその逆(-X)
@@ -2641,15 +2664,62 @@ function startPitch() {
     drawMachineDisplay();
     playSound('pitch');
 
-    // ロボットアームのワインドアップ動作の後にリリース
-    setTimeout(() => {
-        if (currentState === GAME_STATE.WINDUP) {
-            if (heldBallMesh) heldBallMesh.visible = false;
-            ballMesh.visible = true;
-            ballShadowMesh.visible = true;
-            currentState = GAME_STATE.PITCHING;
-        }
-    }, 380);
+    // ロボットの投球モーション（約2.4秒）の最後でボールを放す → animate() の中で処理
+}
+
+// 投球モーションの最後にボールを放す
+function releasePitch() {
+    if (currentState !== GAME_STATE.WINDUP) return;
+    if (heldBallMesh) heldBallMesh.visible = false;
+    ballMesh.visible = true;
+    ballShadowMesh.visible = true;
+    currentState = GAME_STATE.PITCHING;
+}
+
+// ピッチングロボの投球モーション（t: ボタンを押してからの秒数）— ふつうのピッチャーと同じオーバースロー
+//  0.0〜0.5秒  セット ：上げていた腕をおろし、ボールを胸の前（グローブ）へ。頭でうなずく
+//  0.5〜0.9秒  間合い ：胸の前で静止。体を少し後ろへ
+//  0.9〜2.4秒  投げる ：腕を下→後ろ→頭の上→前へ、途中で止めずに同じ速さで回してボールを放す
+// 腕の角度 rotation.x：0=真上、+π/2=前（打者側）、π=真下、3π/2=後ろ。角度が増える向きに回すとオーバースローになる
+const ARM_SET = 2.35;                    // 胸の前（グローブの位置）
+const ARM_RELEASE = Math.PI * 2 + 0.35;  // 頭の少し前でボールを放す
+const THROW_START = 0.9;                 // 腕を回し始める時刻
+const _ease = (k) => k * k * (3 - 2 * k);
+function isSameSideMatchup() {
+    return pitcherHand === batterSide;   // 右投手×右打者、左投手×左打者
+}
+function animateRobotWindup(t) {
+    const side = pitcherHand === 'right' ? 1 : -1;
+    // 同じ側どうしの対戦は、腕を少し横から出すスリークォーター気味にして角度をつける
+    const armZ = side * (isSameSideMatchup() ? 0.6 : 0.22);
+    let armX, zNow = side * 0.22, lean = 0, nod = 0, offArmX = 0.2, offArmZ = -2.55 * side;
+    let eyeColor = 0x67e8f9;
+    if (t < 0.5) {
+        const k = _ease(t / 0.5);
+        armX = THREE.MathUtils.lerp(0.15, ARM_SET, k);      // 上げていた腕をおろして胸の前へ
+        nod = Math.sin((t / 0.5) * Math.PI * 2) * 0.1;
+    } else if (t < THROW_START) {
+        const k = (t - 0.5) / (THROW_START - 0.5);
+        armX = ARM_SET;
+        lean = -0.05 * _ease(k);
+    } else {
+        // 腕は回し始めだけ少しなめらかに加速し、あとは同じ速さのまま放す（上で止めない）
+        const k = Math.min(1, (t - THROW_START) / (WINDUP_TIME - THROW_START));
+        const accel = 0.12;                                 // 最初の12%だけ加速
+        const u = k < accel ? (k * k) / (2 * accel) : (k - accel / 2);
+        armX = ARM_SET + (ARM_RELEASE - ARM_SET) * (u / (1 - accel / 2));
+        zNow = THREE.MathUtils.lerp(side * 0.22, armZ, Math.min(1, k * 2));
+        // 体：腕を後ろへ回す間は反らし、後半で前へ倒す
+        lean = k < 0.55 ? THREE.MathUtils.lerp(-0.05, -0.15, k / 0.55) : THREE.MathUtils.lerp(-0.15, 0.16, (k - 0.55) / 0.45);
+        offArmX = k < 0.6 ? THREE.MathUtils.lerp(0.2, 1.3, k / 0.6) : THREE.MathUtils.lerp(1.3, 0.4, (k - 0.6) / 0.4);
+        offArmZ = (k < 0.6 ? THREE.MathUtils.lerp(-2.55, -1.2, k / 0.6) : THREE.MathUtils.lerp(-1.2, -2.3, (k - 0.6) / 0.4)) * side;
+        eyeColor = k < 0.8 ? 0xfacc15 : 0xfb923c;
+    }
+    machineArmGroup.rotation.set(armX, 0, zNow);
+    if (machineLeftArmGroup) machineLeftArmGroup.rotation.set(offArmX, 0, offArmZ);
+    if (machineBodyGroup) machineBodyGroup.rotation.x = lean;
+    if (robotHeadRef) robotHeadRef.rotation.x = nod;
+    if (robotEyeMat) robotEyeMat.color.setHex(eyeColor);
 }
 
 // 打球方向と落下距離から、シングル / ツーベース / スリーベースを決める
@@ -3186,16 +3256,21 @@ function animate(time) {
     // 1.5 ロボット投手の投球モーション
     if (currentState === GAME_STATE.WINDUP && machineArmGroup) {
         windupTimer += dt;
-        const wRatio = Math.min(1, windupTimer / 0.38);
-        const sideSign = pitcherHand === 'right' ? 1 : -1;
-        // 腕を後ろへ大きく振りかぶってから前へ振り下ろす
-        machineArmGroup.rotation.x = 0.15 - Math.sin(wRatio * Math.PI * 0.75) * 0.85;
-        machineArmGroup.rotation.z = sideSign * 0.22;
+        animateRobotWindup(Math.min(windupTimer, WINDUP_TIME));
+        // ボールがストライクゾーンのどこへ来るか（〇マーカー）は、投げる約1秒前（腕を回している途中）から表示する
+        pitchMarkerMesh.position.set(pitchTargetPos.x, pitchTargetPos.y, 0.02);
+        setPitchMarkerOpacity(THREE.MathUtils.clamp((windupTimer - MARKER_SHOW_AT) / 0.25, 0, 1) * 0.88);
+        updateCursorPositionWithLockOn();
+        if (windupTimer >= WINDUP_TIME) releasePitch();
     } else if (currentState === GAME_STATE.PITCHING && machineArmGroup) {
+        // 投げ終わり（フォロースルー）：腕を前へ振り抜き、体をゆっくり起こす
         const follow = Math.min(1, pitchProgress * 5.0);
         const sideSign = pitcherHand === 'right' ? 1 : -1;
-        machineArmGroup.rotation.x = THREE.MathUtils.lerp(-0.45, 1.45, follow);
-        machineArmGroup.rotation.z = sideSign * THREE.MathUtils.lerp(0.22, -0.15, follow);
+        const zStart = sideSign * (isSameSideMatchup() ? 0.6 : 0.22);
+        machineArmGroup.rotation.x = THREE.MathUtils.lerp(0.35, 2.6, follow);
+        machineArmGroup.rotation.z = THREE.MathUtils.lerp(zStart, sideSign * -0.15, follow);
+        if (machineBodyGroup) machineBodyGroup.rotation.x = THREE.MathUtils.lerp(0.16, 0.0, Math.min(1, pitchProgress * 1.5));
+        if (robotEyeMat) robotEyeMat.color.setHex(0x67e8f9);
     }
 
     // 2. 投球中のボール軌道計算
