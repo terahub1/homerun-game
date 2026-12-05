@@ -231,8 +231,8 @@
             <div class="mb-2 mt-3">
                 <label class="block text-sm font-bold mb-1">変化球ミートポイント表示</label>
                 <div class="grid grid-cols-2 gap-2 text-xs font-black">
-                    <button type="button" id="breakpoint-on-btn" class="py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300">ON（到達点を表示）</button>
-                    <button type="button" id="breakpoint-off-btn" class="py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white">OFF</button>
+                    <button type="button" id="breakpoint-on-btn" class="py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white">ON（到達点を表示）</button>
+                    <button type="button" id="breakpoint-off-btn" class="py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300">OFF</button>
                 </div>
             </div>
 
@@ -388,8 +388,8 @@
                     <div class="flex items-center justify-between bg-slate-900/70 px-2 py-1 rounded text-xs mt-2">
                         <span>変化球ミートポイント表示:</span>
                         <select id="modal-breakpoint" class="bg-transparent text-white font-bold focus:outline-none">
-                            <option value="off">OFF</option>
                             <option value="on">ON（到達点を表示）</option>
+                            <option value="off">OFF</option>
                         </select>
                     </div>
                     <div class="flex items-center justify-between bg-slate-900/70 px-2 py-1 rounded text-xs mt-2">
@@ -462,21 +462,22 @@ let selectedPitchType = 'straight';
 let activePitchType = 'straight';
 let pitcherHand = 'left'; // 'right' | 'left'（デフォルトは左投手）
 let batterSide = 'right';  // 'right' | 'left'
-let lockOnEnabled = true;  // ロックオン（ミートポイント自動補正）
-let breakPointEnabled = false; // 変化球ミートポイント表示（最終到達点を白い点線で表示）
+let lockOnEnabled = true;  // ロックオン（ミートポイント自動補正）デフォルトON
+let breakPointEnabled = true; // 変化球ミートポイント表示（最終到達点を白い点線で表示）デフォルトON
 let finalPointMarker = null;
+const finalStrikePos = new THREE.Vector3(0, 0.92, 0); // この1球が最後にストライクゾーンへ来る位置
 
 // ミート / 強振（パワプロ風）
 // hitRadius: 当たる範囲, perfectRadius: 真芯の範囲, *Carry: [基本, 当たりの質ぶん, ランダムぶん] の飛距離(m)
 const SWING_MODES = {
     meet: {
-        label: 'ミート', hitRadius: 0.86, perfectRadius: 0.15, perfectHomerun: false,
+        label: 'ミート', hitRadius: 0.5, perfectRadius: 0.15, perfectHomerun: false,
         perfectCarry: [76, 42], sweetCarry: [42, 30, 22], midCarry: [20, 38, 20],
         sweetTiming: 0.55, midLaunchBase: 14, midLaunchSlope: 38, weakFlyChance: 0.5,
         cursorScale: 1.3, ringColor: 0xfacc15, dotColor: 0xf97316
     },
     power: {
-        label: '強振', hitRadius: 0.52, perfectRadius: 0.17, perfectHomerun: true,
+        label: '強振', hitRadius: 0.34, perfectRadius: 0.17, perfectHomerun: true,
         perfectCarry: [0, 0], sweetCarry: [74, 42, 24], midCarry: [46, 54, 24],
         sweetTiming: 0.8, midLaunchBase: 24, midLaunchSlope: 26, weakFlyChance: 0.75,
         cursorScale: 0.78, ringColor: 0xef4444, dotColor: 0xffffff
@@ -541,7 +542,10 @@ const boardHoming = {
 const _homingPrev = new THREE.Vector3();
 const _prevBallPos = new THREE.Vector3();
 const FENCE_R = 95;            // 外野フェンスまでの距離
-const FENCE_TOP_CLEAR = 4.9;   // フェンス4.2m＋ラバー上端4.5m＋余裕（ラバーをはっきり越えた打球だけホームラン）
+const FENCE_TOP_CLEAR = 5.3;   // フェンス4.2m＋ラバー上端4.5m＋余裕（ラバーをはっきり越えた打球だけホームラン）
+// バックスクリーンはフェンス（95m）から少し奥に置き、ボールがフェンスを越えたことが見てわかるようにする
+const BACKSCREEN_Z = -101;
+const BOARD_FRONT_Z = BACKSCREEN_Z + 1.2;   // ホームランボードの表面
 let hrFlightActive = false;
 let bounceActive = false;       // ヒット・ゴロ・ファウル・フェンス直撃のあと、ボールを1〜2秒弾ませる
 let bounceTimer = 0;
@@ -575,7 +579,8 @@ let machineArmGroup, machineLeftArmGroup, heldBallMesh;
 let machineBodyGroup = null, robotHeadRef = null, robotEyeMat = null;
 // 投球開始ボタンからボールを放すまでの時間（秒）。子どもでも構えが間に合うよう長めに
 const WINDUP_TIME = 2.4;
-const MARKER_SHOW_AT = 1.4;   // 〇マーカーを出し始める時刻（秒）。投げる約1秒前
+const MARKER_SHOW_AT = 1.4;
+const BREAKPOINT_LEAD = 0.25;  // 白い点線の〇（変化球ミートポイント）は赤丸より0.25秒だけ先に出す   // 〇マーカーを出し始める時刻（秒）。投げる約1秒前
 // マウンド上のロボットの位置：左投手はマウンドの右寄り、右投手は左寄り（キャッチャー視点）
 const MOUND_SHIFT = 0.45;
 let machineDisplayCanvas = null, machineDisplayTex = null;
@@ -747,11 +752,39 @@ function initThree() {
     camera.position.set(0, 2.35, 4.6);
     camera.lookAt(0, 1.1, -12);
 
-    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+    // 3D表示（WebGL）の準備：うまくいかないときは、だんだん軽い設定にして作り直しを試す
+    const rendererTries = [
+        { antialias: true, quality: 'high' },
+        { antialias: false, quality: 'mid' },
+        { antialias: false, powerPreference: 'low-power', quality: 'low' },
+        { antialias: false, precision: 'mediump', failIfMajorPerformanceCaveat: false, quality: 'low' }
+    ];
+    let lastErr = null;
+    for (const opt of rendererTries) {
+        try {
+            const { quality, ...glOpt } = opt;
+            renderer = new THREE.WebGLRenderer({ canvas: canvas, ...glOpt });
+            renderQuality = quality;
+            break;
+        } catch (e) {
+            lastErr = e;
+            renderer = null;
+        }
+    }
+    if (!renderer) {
+        showWebGLHelp(lastErr);
+        throw lastErr;
+    }
     renderer.setSize(wrapper.clientWidth, wrapper.clientHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
+    // 軽い設定のときは解像度と影を控えめにする
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, renderQuality === 'high' ? 2 : 1));
+    renderer.shadowMap.enabled = renderQuality !== 'low';
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // 途中で3D表示が止まったとき（タブを長く放置した・グラフィックの不調など）は再読み込みを案内
+    canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        showWebGLHelp(new Error('3D表示が途中で止まりました'));
+    });
 
     setupLights();
     buildStadium();
@@ -1120,7 +1153,7 @@ function buildStadium() {
 
     // バックスクリーン＆ホームランボード（的）
     const bsGroup = new THREE.Group();
-    bsGroup.position.set(0, 0, -96);
+    bsGroup.position.set(0, 0, BACKSCREEN_Z);
 
     const screenMesh = new THREE.Mesh(
         new THREE.BoxGeometry(26, 13, 1.5),
@@ -2092,7 +2125,7 @@ function startBoardHoming(poleSign) {
     h.pole = poleSign || 0;
     h.p0.copy(ballPos);
     const tx = (Math.random() - 0.5) * 4.0;
-    h.p3.set(tx, 9.2, -94.85);
+    h.p3.set(tx, 9.2, BOARD_FRONT_Z + 0.05);
 
     if (h.pole) {
         // ポール際パターン：ポールめがけて一直線に飛び出し、途中でググっと内側へ曲がってボードへ
@@ -2160,7 +2193,7 @@ function updateBoardHoming(dt) {
         hitBoardBonus = true;
         isHomeRun = true;
         playSound('board');
-        const hp = new THREE.Vector3(ballPos.x, ballPos.y, -94.2);
+        const hp = new THREE.Vector3(ballPos.x, ballPos.y, BOARD_FRONT_Z + 0.6);
         spawnFireworks(hp);
         spawnFireworks(hp.clone().add(new THREE.Vector3(0, 2.5, 0)));
         for (let i = 0; i < 70; i++) {
@@ -2635,6 +2668,7 @@ function startPitch() {
         arrowText = handSign > 0 ? '↙' : '↘';
     }
 
+    finalStrikePos.set(finalStrikeX, finalStrikeY, 0);
     if (finalPointMarker) finalPointMarker.position.set(finalStrikeX, finalStrikeY, 0.04);
 
     // ストレート軌道としての初期狙い位置 ＝ 「最終ストライク位置」から「変化量」を引いた位置
@@ -3360,7 +3394,7 @@ function animate(time) {
         followBallCamera(dt);
 
         // ホームランボード直撃判定 (z ≈ -95.1, x: -5.5〜5.5, y: 6.4〜12.0)
-        if (!hitBoardBonus && ballPos.z <= -94.2 && ballPos.z >= -97.5 && Math.abs(ballPos.x) <= 5.8 && ballPos.y >= 6.2 && ballPos.y <= 12.2) {
+        if (!hitBoardBonus && ballPos.z <= BOARD_FRONT_Z + 0.6 && ballPos.z >= BOARD_FRONT_Z - 2.7 && Math.abs(ballPos.x) <= 5.8 && ballPos.y >= 6.2 && ballPos.y <= 12.2) {
             hitBoardBonus = true;
             isHomeRun = true;
             playSound('board');
@@ -3435,6 +3469,18 @@ function animate(time) {
     if (hrFlightActive && currentState === GAME_STATE.RESULT) {
         hitVel.y += hitGravity * dt;
         ballPos.addScaledVector(hitVel, dt);
+        // バックスクリーンに当たったら、その場で下に落ちる
+        if (ballPos.z <= BACKSCREEN_Z + 0.75 && Math.abs(ballPos.x) <= 13 && ballPos.y <= 13) {
+            ballPos.z = BACKSCREEN_Z + 0.75;
+            hitVel.x *= 0.3;
+            hitVel.z = 0;
+        }
+        // フェンスを越えたボールは、フェンスの内側（グラウンド）へは戻らない
+        const rr = Math.hypot(ballPos.x, ballPos.z);
+        if (rr < FENCE_R + 0.5) {
+            ballPos.x *= (FENCE_R + 0.5) / rr;
+            ballPos.z *= (FENCE_R + 0.5) / rr;
+        }
         ballMesh.position.copy(ballPos);
         ballShadowMesh.position.set(ballPos.x, 0.03, ballPos.z);
         followBallCamera(dt);
@@ -3495,8 +3541,9 @@ function animate(time) {
     }
 
     if (finalPointMarker) {
-        finalPointMarker.visible = breakPointEnabled &&
-            (currentState === GAME_STATE.WINDUP || currentState === GAME_STATE.PITCHING) && pitchPassTimer < 0;
+        finalPointMarker.visible = breakPointEnabled && pitchPassTimer < 0 &&
+            (currentState === GAME_STATE.PITCHING ||
+             (currentState === GAME_STATE.WINDUP && windupTimer >= MARKER_SHOW_AT - BREAKPOINT_LEAD));
     }
     updateGianExtras(dt);
     updateTokonEffects(dt, time);
@@ -3511,16 +3558,16 @@ function updateCursorPositionWithLockOn() {
     let targetY = rawCursorPos.y;
 
     // ロックオンONかつ投球中（または投球直前）で、ボール予測マーカーの近くにカーソルがある場合、自動で芯へ微調整する
-    if (lockOnEnabled && (currentState === GAME_STATE.PITCHING || currentState === GAME_STATE.WINDUP) && pitchMarkerMesh) {
-        const mx = pitchMarkerMesh.position.x;
-        const my = pitchMarkerMesh.position.y;
+    // ロックオン：ピッチャーがボールを放してから効き始める。
+    // カーソルが白い点線の〇（ボールが最後に来る位置）の近くにあれば、〇の中心へぴったり合わせる
+    if (lockOnEnabled && currentState === GAME_STATE.PITCHING) {
+        const mx = finalStrikePos.x;
+        const my = finalStrikePos.y;
         const dist = Math.hypot(mx - rawCursorPos.x, my - rawCursorPos.y);
-        const lockRadius = 0.28; // この範囲内にミートカーソルがあれば自動で吸い付くように微調整
+        const lockRadius = 0.28; // この範囲内にミートカーソルがあれば吸い付く
         if (dist < lockRadius) {
-            // 中心に近いほど強く（最大88%）ボールの芯へ補正する
-            const pullStrength = (1 - dist / lockRadius) * 0.88;
-            targetX = THREE.MathUtils.lerp(rawCursorPos.x, mx, pullStrength);
-            targetY = THREE.MathUtils.lerp(rawCursorPos.y, my, pullStrength);
+            targetX = mx;
+            targetY = my;
         }
     }
 
@@ -3783,7 +3830,32 @@ function setupDemoMode() {
     });
 }
 
-// エラーが起きたら画面の下に表示する（原因を確認しやすくするため）
+let renderQuality = 'high';
+// 3D表示（WebGL）が使えないときに、わかりやすい対処法を画面に出す
+function showWebGLHelp(err) {
+    if (document.getElementById('webgl-help')) return;
+    const box = document.createElement('div');
+    box.id = 'webgl-help';
+    box.style.cssText = 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;' +
+        'background:rgba(2,6,23,0.88);padding:16px;';
+    box.innerHTML =
+        '<div style="max-width:560px;width:100%;background:#0f172a;border:3px solid #fbbf24;border-radius:14px;padding:18px 20px;color:#f8fafc;font-weight:700;line-height:1.7;">' +
+        '<div style="color:#fde047;font-size:20px;font-weight:900;margin-bottom:8px;">⚠ 3D画面を表示できませんでした</div>' +
+        '<div style="font-size:14px;">ブラウザの3D表示機能（WebGL）が使えない状態です。次の順に試してください。</div>' +
+        '<ol style="font-size:14px;margin:10px 0 12px 1.2em;list-style:decimal;">' +
+        '<li>このゲームを開いている<b>ほかのタブを閉じて</b>、このページを再読み込みする</li>' +
+        '<li><b>ブラウザを一度すべて閉じて</b>、開き直す</li>' +
+        '<li>Chrome / Edge の場合：設定 → システム →「<b>グラフィック アクセラレーションが使用可能な場合は使用する</b>」をオンにして、ブラウザを再起動する</li>' +
+        '<li>それでもだめなら、パソコン（スマホ）を再起動する</li>' +
+        '</ol>' +
+        '<div style="font-size:11px;color:#94a3b8;">詳細: ' + String((err && err.message) || err).replace(/</g, '&lt;') + '</div>' +
+        '<button type="button" onclick="location.reload()" style="margin-top:12px;width:100%;padding:10px;border-radius:10px;' +
+        'background:linear-gradient(180deg,#f97316,#c2410c);border:3px solid #fef08a;color:#fff;font-weight:900;font-size:16px;cursor:pointer;">🔄 再読み込みする</button>' +
+        '</div>';
+    document.body.appendChild(box);
+}
+
+// エラーが起きたら画面の上に表示する（原因を確認しやすくするため）
 function showErrorBox(msg) {
     let box = document.getElementById('error-box');
     if (!box) {
