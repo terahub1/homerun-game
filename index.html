@@ -60,6 +60,12 @@
             animation: popIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
             text-shadow: 3px 3px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000;
         }
+        /* 結果タイトル：タブレットなどでも1行に収まるよう画面幅に合わせて文字サイズを決める */
+        .result-title-fit {
+            font-size: clamp(1.6rem, 6.2vw, 4.5rem);
+            line-height: 1.1;
+            white-space: nowrap;
+        }
         @keyframes popIn {
             0% { transform: scale(0.2) rotate(-10deg); opacity: 0; }
             70% { transform: scale(1.1) rotate(3deg); opacity: 1; }
@@ -243,7 +249,7 @@
 
         <!-- 打球結果表示 -->
         <div id="feedback-overlay" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10 hidden px-3 text-center">
-            <div id="result-title" class="result-banner text-3xl sm:text-7xl font-black text-yellow-300 tracking-wider mb-2">
+            <div id="result-title" class="result-banner result-title-fit font-black text-yellow-300 tracking-wider mb-2">
                 ホームラン！！
             </div>
             <div id="result-sub" class="result-banner text-sm sm:text-2xl font-bold text-white bg-black/70 px-3 sm:px-4 py-1 rounded-2xl sm:rounded-full">
@@ -277,11 +283,15 @@
         <!-- 操作ガイド（プレイ中画面下部） -->
         <div id="controls-bar" class="absolute bottom-3 left-3 right-3 flex justify-between items-end pointer-events-none">
             <div class="hidden sm:block pawapuro-panel px-3 py-2 text-xs sm:text-sm text-gray-200 pointer-events-auto">
-                <div class="font-bold text-yellow-300 mb-1">🎮 操作方法</div>
-                <div>🖱️ マウス移動：ミートカーソル移動（スマホ：どこでもタッチ＆ドラッグ、離してスイング）</div>
-                <div>⌨️ Spaceキー / ボタン：投球開始</div>
-                <div>🖱️ 左クリック：フルスイング！</div>
-                <div>🖱️ 右クリック / Shift / ボタン：ミート⇔強振</div>
+                <button type="button" id="controls-help-toggle" class="font-bold text-yellow-300 w-full text-left flex items-center justify-between gap-3">
+                    <span>🎮 操作方法</span><span id="controls-help-hint" class="text-[11px] text-gray-400 font-bold">▶ タッチで開く</span>
+                </button>
+                <div id="controls-help-body" class="mt-1 hidden">
+                    <div>🖱️ マウス移動：ミートカーソル移動（スマホ：どこでもタッチ＆ドラッグ、離してスイング）</div>
+                    <div>⌨️ Spaceキー / ボタン：投球開始</div>
+                    <div>🖱️ 左クリック：フルスイング！</div>
+                    <div>🖱️ 右クリック / Shift / ボタン：ミート⇔強振</div>
+                </div>
             </div>
 
             <div class="flex gap-2 pointer-events-auto items-end ml-auto">
@@ -391,7 +401,7 @@
                 </div>
 
                 <button id="start-game-btn" class="gian-btn w-full py-3.5 rounded-xl text-white font-black text-xl tracking-wider">
-                    バッターボックスへ立つ！
+                    練習する
                 </button>
 
                 <!-- 実践モード（球速・球種はランダム。上の球速/球種設定は使わない） -->
@@ -530,7 +540,8 @@ const boardHoming = {
 const _homingPrev = new THREE.Vector3();
 const _prevBallPos = new THREE.Vector3();
 const FENCE_R = 95;            // 外野フェンスまでの距離
-const FENCE_TOP_CLEAR = 4.6;   // フェンス4.2m＋ラバー上端4.5m＋ボール半径
+const FENCE_TOP_CLEAR = 4.9;   // フェンス4.2m＋ラバー上端4.5m＋余裕（ラバーをはっきり越えた打球だけホームラン）
+let hrFlightActive = false;     // ホームラン後もボールをスタンドへ飛ばし続ける（フェンス上で止まって見えないように）
 
 // Three.js シーン要素
 let scene, camera, renderer;
@@ -563,6 +574,7 @@ let windupTimer = 0;
 // サウンド関連 (Tone.js)
 let soundInitialized = false;
 let batSynth, hitNoise, hrSynth, missSynth, machineSynth;
+let kakiinMetal, kakiinPing, kakiinPing2, kakiinClick, kakiinBody, batReverb, batBus, fenceThud;
 
 // --- サウンド初期化 ---
 async function initAudio() {
@@ -595,6 +607,48 @@ async function initAudio() {
         machineSynth = new Tone.MembraneSynth().toDestination();
         machineSynth.volume.value = -10;
 
+        // 打った瞬間のプロ野球（木製バット）の「パカーン」
+        //  カッ：帯域を絞った短い打撃ノイズ / キーン：木の胴鳴り（三角波）＋短い高音の響き
+        //  プロ野球の打球音（硬式球×木製バット）の「パカーン！」：
+        //   ・パ ：ごく短く大きい破裂音（芯に当たった瞬間の鋭いアタック）
+        //   ・カ ：中音域の太い打撃音（木が強く弾く力強さ）
+        //   ・ーン：短い木の響き（高すぎず、金属のように長く鳴らさない）
+        //   ・広い球場に響く大きめの残響
+        //   ・コンプレッサーで音圧を上げて、遠くまで響く「抜けのいい」音にする
+        batBus = new Tone.Compressor({ threshold: -20, ratio: 6, attack: 0.001, release: 0.12 }).toDestination();
+        batReverb = new Tone.Reverb({ decay: 2.4, preDelay: 0.02, wet: 0.32 }).connect(batBus);
+        const crackHiFilter = new Tone.Filter({ type: 'bandpass', frequency: 3000, Q: 0.7 }).connect(batReverb);
+        kakiinClick = new Tone.NoiseSynth({
+            noise: { type: 'white' },
+            envelope: { attack: 0.0003, decay: 0.012, sustain: 0 }
+        }).connect(crackHiFilter);
+        kakiinClick.volume.value = 8;
+        const crackMidFilter = new Tone.Filter({ type: 'bandpass', frequency: 1300, Q: 1.1 }).connect(batReverb);
+        kakiinBody = new Tone.NoiseSynth({
+            noise: { type: 'pink' },
+            envelope: { attack: 0.0005, decay: 0.055, sustain: 0 }
+        }).connect(crackMidFilter);
+        kakiinBody.volume.value = 8;
+        kakiinMetal = new Tone.Synth({
+            oscillator: { type: 'triangle' },
+            envelope: { attack: 0.0005, decay: 0.16, sustain: 0, release: 0.05 }
+        }).connect(batReverb);
+        kakiinMetal.volume.value = -8;
+        kakiinPing = new Tone.Synth({
+            oscillator: { type: 'sine' },
+            envelope: { attack: 0.0005, decay: 0.22, sustain: 0, release: 0.06 }
+        }).connect(batReverb);
+        kakiinPing.volume.value = -10;
+        kakiinPing2 = new Tone.Synth({
+            oscillator: { type: 'sine' },
+            envelope: { attack: 0.0005, decay: 0.12, sustain: 0, release: 0.04 }
+        }).connect(batReverb);
+        kakiinPing2.volume.value = -16;
+        // フェンスに当たったときの「ドン」
+        fenceThud = new Tone.MembraneSynth({ pitchDecay: 0.03, octaves: 3,
+            envelope: { attack: 0.001, decay: 0.25, sustain: 0, release: 0.1 } }).toDestination();
+        fenceThud.volume.value = -6;
+
         soundInitialized = true;
     } catch (e) {
         console.warn("Audio init skipped:", e);
@@ -610,8 +664,21 @@ function playSound(type) {
         } else if (type === 'swing') {
             missSynth.triggerAttackRelease("16n", now);
         } else if (type === 'hit') {
+            // 木製バットのカキーン！
+            // プロ野球の打球音「パカーン！」
+            kakiinClick.triggerAttackRelease("64n", now);
+            kakiinBody.triggerAttackRelease("32n", now + 0.001);
+            kakiinMetal.triggerAttackRelease(560, "16n", now + 0.002);
+            kakiinPing.triggerAttackRelease(1240, "16n", now + 0.002);
+            kakiinPing2.triggerAttackRelease(2150, "32n", now + 0.002);
+        } else if (type === 'fwlaunch') {
+            hrSynth.triggerAttackRelease("C6", "16n", now, 0.25);
             hitNoise.triggerAttackRelease("16n", now);
-            batSynth.triggerAttackRelease(["C5", "G5"], "8n", now);
+        } else if (type === 'fwboom') {
+            fenceThud.triggerAttackRelease("C1", "4n", now);
+            hitNoise.triggerAttackRelease("8n", now + 0.01);
+        } else if (type === 'fence') {
+            fenceThud.triggerAttackRelease("G1", "8n", now);
         } else if (type === 'homerun') {
             hitNoise.triggerAttackRelease("8n", now);
             batSynth.triggerAttackRelease(["E5", "B5", "E6"], "4n", now);
@@ -2426,12 +2493,12 @@ function evaluateHit() {
         return true;
     }
 
-    if (isPerfectHit) {
+    // 打った瞬間の音：このまま飛んでホームランになる打球だけホームランの音。
+    // ヒット〜スリーベース（芯でとらえた長打も含む）はプロ野球の打球音「パカーン」
+    const willBeHomeRun = predictHomeRun();
+    if (willBeHomeRun) {
         playSound('homerun');
-        showGianSpeech('「完璧だ！！これが世界一のガキ大将打法だーっ！！」');
-    } else if (accuracy >= 0.72 && launchAngleDeg >= 20 && launchAngleDeg <= 38) {
-        playSound('homerun');
-        showGianSpeech(getRandomSpeech('homerun'));
+        showGianSpeech(isPerfectHit ? '「完璧だ！！これが世界一のガキ大将打法だーっ！！」' : getRandomSpeech('homerun'));
     } else {
         playSound('hit');
         showGianSpeech(getRandomSpeech('hit'));
@@ -2665,11 +2732,11 @@ function finishPitch(resultType, titleText, subText, points, speechCat) {
     subEl.textContent = subText;
 
     if (resultType === 'HOMERUN') {
-        titleEl.className = 'result-banner text-3xl sm:text-7xl font-black text-yellow-300 tracking-wider mb-2';
+        titleEl.className = 'result-banner result-title-fit font-black text-yellow-300 tracking-wider mb-2';
     } else if (resultType === 'HIT') {
-        titleEl.className = 'result-banner text-3xl sm:text-7xl font-black text-sky-300 tracking-wider mb-2';
+        titleEl.className = 'result-banner result-title-fit font-black text-sky-300 tracking-wider mb-2';
     } else {
-        titleEl.className = 'result-banner text-3xl sm:text-7xl font-black text-gray-300 tracking-wider mb-2';
+        titleEl.className = 'result-banner result-title-fit font-black text-gray-300 tracking-wider mb-2';
     }
 
     overlay.classList.remove('hidden');
@@ -2689,6 +2756,7 @@ function finishPitch(resultType, titleText, subText, points, speechCat) {
 
         setBallFire(false);
         boardHoming.active = false;
+        hrFlightActive = false;
 
         if (ballsLeft <= 0) {
             if (tokonActive) setTokonMode(false);
@@ -2711,14 +2779,50 @@ function finishPitch(resultType, titleText, subText, points, speechCat) {
     }, 2200);
 }
 
+// 10球終了：ホームラン5本以上なら打ち上げ花火（5本=1発、6〜9本=3発、10本=パーフェクト＋たくさん）のあと結果画面へ
 function showGameOver() {
     currentState = GAME_STATE.GAMEOVER;
+    const perfect = hrCount >= 10;
+    const shots = perfect ? 18 : hrCount >= 6 ? 3 : hrCount >= 5 ? 1 : 0;
+    if (shots === 0) {
+        showResultModal();
+        return;
+    }
+    const overlay = document.getElementById('feedback-overlay');
+    const titleEl = document.getElementById('result-title');
+    const subEl = document.getElementById('result-sub');
+    if (perfect) {
+        titleEl.textContent = '🎆パーフェクト！！🎆';
+        subEl.textContent = '10球すべてホームラン！おめでとう！';
+        titleEl.className = 'result-banner result-title-fit font-black text-yellow-300 tracking-wider mb-2';
+        showGianSpeech('「全部ホームランだ！！おれ様こそ真のホームラン王だーっ！！」');
+    } else {
+        titleEl.textContent = `祝・ホームラン${hrCount}本！`;
+        subEl.textContent = 'お祝いの花火だ！';
+        titleEl.className = 'result-banner result-title-fit font-black text-orange-300 tracking-wider mb-2';
+        showGianSpeech('「見ろよ、おれ様のための花火だぜ！ガハハ！」');
+    }
+    overlay.classList.remove('hidden');
+    // 花火が見えるよう、少し上を見上げるカメラにする
+    camera.position.set(0, 3, 6);
+    camera.lookAt(0, 24, -70);
+    startFireworksShow(shots, perfect, () => {
+        overlay.classList.add('hidden');
+        camera.position.set(0, 2.35, 4.6);
+        camera.lookAt(0, 1.1, -12);
+        showResultModal();
+    });
+}
+
+function showResultModal() {
     document.getElementById('final-hr').textContent = `${hrCount}本`;
     document.getElementById('final-hit').textContent = `${hitCount}本`;
     document.getElementById('final-score').textContent = `${totalScore}`;
 
     let comment = '「ちくしょう！もう1回だ、もう1回！」';
-    if (hrCount >= 7) {
+    if (hrCount >= 10) {
+        comment = '「パーフェクトだ！！全部スタンドへぶち込んでやったぜ！！」';
+    } else if (hrCount >= 7) {
         comment = '「ガハハハ！おれ様がプロ野球の4番打者だ！」';
     } else if (hrCount >= 4) {
         comment = '「どうだ見たか！おれの豪快なホームランを！」';
@@ -2727,10 +2831,11 @@ function showGameOver() {
     }
     document.getElementById('gian-rank-comment').textContent = comment;
 
-    document.getElementById('modal-title').textContent = practiceLevel ? `10球終了！結果発表（実践・${PRACTICE_LEVELS[practiceLevel].label}）` : '10球終了！結果発表';
+    const headLabel = hrCount >= 10 ? '🎆パーフェクト達成！結果発表' : '10球終了！結果発表';
+    document.getElementById('modal-title').textContent = practiceLevel ? `${headLabel}（実践・${PRACTICE_LEVELS[practiceLevel].label}）` : headLabel;
     document.getElementById('modal-desc').classList.add('hidden');
     document.getElementById('result-summary').classList.remove('hidden');
-    document.getElementById('start-game-btn').textContent = 'もう1セット挑戦する！';
+    document.getElementById('start-game-btn').textContent = '練習する';
     document.getElementById('modal-overlay').classList.remove('hidden');
 }
 
@@ -2773,6 +2878,147 @@ function updateHUD() {
     document.getElementById('balls-left').textContent = ballsLeft;
     document.getElementById('hr-count').textContent = hrCount;
     document.getElementById('score-val').textContent = totalScore;
+}
+
+// --- 打ち上げ花火（10球終了後のお祝い） ---
+let fwShow = null;
+let fwSparkTex = null;
+const FW_COLORS = [0xff4d4d, 0xffd23f, 0x4dd2ff, 0x7cff6b, 0xff7af2, 0xffffff, 0xff9a3c, 0xa78bfa];
+function getSparkTexture() {
+    if (fwSparkTex) return fwSparkTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.3, 'rgba(255,255,255,0.85)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    fwSparkTex = new THREE.CanvasTexture(c);
+    return fwSparkTex;
+}
+
+function startFireworksShow(count, perfect, onDone) {
+    const launches = [];
+    for (let i = 0; i < count; i++) {
+        launches.push({
+            t: perfect ? i * 0.33 + Math.random() * 0.15 : i * 0.95,
+            x: count === 1 ? 0 : (Math.random() - 0.5) * 70,
+            z: -60 - Math.random() * 30,
+            h: 30 + Math.random() * 16,
+            big: perfect && i === count - 1, // パーフェクトの最後は特大
+            launched: false
+        });
+    }
+    // 花火の間は夜空にして、色がはっきり見えるようにする（終わったら元の青空に戻す）
+    const prevBg = scene.background.clone();
+    const prevFog = scene.fog.color.clone();
+    scene.background.set(0x0b1533);
+    scene.fog.color.set(0x1a2550);
+    fwShow = {
+        elapsed: 0, launches, rockets: [], bursts: [], finishedAt: null,
+        onDone: () => {
+            scene.background.copy(prevBg);
+            scene.fog.color.copy(prevFog);
+            onDone();
+        }
+    };
+}
+
+function createFireworkBurst(pos, big) {
+    const n = big ? 260 : 150;
+    const positions = new Float32Array(n * 3);
+    const velocities = new Float32Array(n * 3);
+    const colors = new Float32Array(n * 3);
+    const c1 = new THREE.Color(FW_COLORS[Math.floor(Math.random() * FW_COLORS.length)]);
+    const c2 = new THREE.Color(FW_COLORS[Math.floor(Math.random() * FW_COLORS.length)]);
+    const speed = big ? 24 : 17;
+    for (let i = 0; i < n; i++) {
+        // 球状に均等に広がる（菊のように丸く開く）
+        const u = Math.random() * 2 - 1;
+        const th = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(1 - u * u);
+        const sp = speed * (0.9 + Math.random() * 0.15);
+        positions.set([pos.x, pos.y, pos.z], i * 3);
+        velocities.set([r * Math.cos(th) * sp, u * sp, r * Math.sin(th) * sp], i * 3);
+        const col = i % 3 === 0 ? c2 : c1;
+        colors.set([col.r, col.g, col.b], i * 3);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = new THREE.PointsMaterial({
+        size: big ? 2.6 : 1.9, map: getSparkTexture(), vertexColors: true, transparent: true,
+        opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
+    });
+    const points = new THREE.Points(geo, mat);
+    scene.add(points);
+    fwShow.bursts.push({ points, velocities, n, life: 2.4, maxLife: 2.4, baseSize: mat.size });
+    playSound('fwboom');
+}
+
+function updateFireworksShow(dt) {
+    if (!fwShow) return;
+    const show = fwShow;
+    show.elapsed += dt;
+
+    // 打ち上げ
+    show.launches.forEach(L => {
+        if (!L.launched && show.elapsed >= L.t) {
+            L.launched = true;
+            show.rockets.push({ pos: new THREE.Vector3(L.x, 0, L.z), h: L.h, big: L.big });
+            playSound('fwlaunch');
+        }
+    });
+
+    // 上昇中の玉（火の粉の尾を引く）
+    for (let i = show.rockets.length - 1; i >= 0; i--) {
+        const R = show.rockets[i];
+        R.pos.y += 38 * dt;
+        emitFire(R.pos.x, R.pos.y, R.pos.z, { spread: 0.3, jitter: 0.6, up: -2, life: 0.5, size: 0.45 });
+        if (R.pos.y >= R.h) {
+            createFireworkBurst(R.pos, R.big);
+            show.rockets.splice(i, 1);
+        }
+    }
+
+    // 開いた花火：広がって、少し垂れ下がりながら消える
+    for (let i = show.bursts.length - 1; i >= 0; i--) {
+        const B = show.bursts[i];
+        B.life -= dt;
+        const pos = B.points.geometry.attributes.position.array;
+        const drag = Math.max(0, 1 - 1.6 * dt);
+        for (let k = 0; k < B.n; k++) {
+            B.velocities[k * 3] *= drag;
+            B.velocities[k * 3 + 1] = B.velocities[k * 3 + 1] * drag - 5.5 * dt;
+            B.velocities[k * 3 + 2] *= drag;
+            pos[k * 3] += B.velocities[k * 3] * dt;
+            pos[k * 3 + 1] += B.velocities[k * 3 + 1] * dt;
+            pos[k * 3 + 2] += B.velocities[k * 3 + 2] * dt;
+        }
+        B.points.geometry.attributes.position.needsUpdate = true;
+        const k = Math.max(0, B.life / B.maxLife);
+        // 最後はチカチカ瞬きながら消える
+        B.points.material.opacity = k < 0.35 ? k / 0.35 * (0.6 + Math.random() * 0.4) : 1;
+        B.points.material.size = B.baseSize * (0.6 + 0.4 * k);
+        if (B.life <= 0) {
+            scene.remove(B.points);
+            B.points.geometry.dispose();
+            B.points.material.dispose();
+            show.bursts.splice(i, 1);
+        }
+    }
+
+    // すべて終わったら少し余韻をおいて結果画面へ
+    const allLaunched = show.launches.every(L => L.launched);
+    if (allLaunched && show.rockets.length === 0 && show.bursts.length === 0) {
+        if (show.finishedAt === null) show.finishedAt = show.elapsed;
+        if (show.elapsed - show.finishedAt > 0.6) {
+            fwShow = null;
+            show.onDone();
+        }
+    }
 }
 
 // --- 花火エフェクト ---
@@ -3031,7 +3277,8 @@ function animate(time) {
                 isHomeRun = true;
                 spawnFireworks(new THREE.Vector3(ballPos.x, ballPos.y + 3, ballPos.z));
                 const estDist = Math.round(FENCE_R + (ballPos.y - 4.2) * 2.2);
-                const title = ballPos.y < 6.8 ? 'ギリギリ ホームラン！！' : 'ホームラン！！';
+                const title = ballPos.y < 7.0 ? 'ギリギリ ホームラン！！' : 'ホームラン！！';
+                hrFlightActive = true;
                 // 打球方向：右打者はライト側(+X)、左打者はレフト側(-X)が逆方向
                 const hrAng = THREE.MathUtils.radToDeg(Math.atan2(ballPos.x, -ballPos.z));
                 const oppoSign = batterSide === 'right' ? 1 : -1;
@@ -3044,7 +3291,7 @@ function animate(time) {
                 ballPos.x *= k;
                 ballPos.z *= k;
                 ballMesh.position.copy(ballPos);
-                playSound('hit');
+                playSound('fence');
                 showLandingMarker(ballPos.x, ballPos.z, crossFair);
                 if (!crossFair) {
                     finishPitch('MISS', 'ファウル！', 'ファウルゾーンのフェンスに直撃 (1球消費)', 0, 'foul');
@@ -3076,6 +3323,20 @@ function animate(time) {
         }
     }
 
+    // 3.5 ホームラン後：ボールはフェンスの上で止めず、そのままスタンドの奥へ飛ばす
+    if (hrFlightActive && currentState === GAME_STATE.RESULT) {
+        hitVel.y += hitGravity * dt;
+        ballPos.addScaledVector(hitVel, dt);
+        ballMesh.position.copy(ballPos);
+        ballShadowMesh.position.set(ballPos.x, 0.03, ballPos.z);
+        followBallCamera(dt);
+        if (ballPos.y <= 0.05) {
+            hrFlightActive = false;
+            ballMesh.visible = false;
+            ballShadowMesh.visible = false;
+        }
+    }
+
     // 4. 花火パーティクル更新
     for (let i = fireworks.length - 1; i >= 0; i--) {
         const fw = fireworks[i];
@@ -3095,6 +3356,7 @@ function animate(time) {
     }
     updateGianExtras(dt);
     updateTokonEffects(dt, time);
+    updateFireworksShow(dt);
     renderer.render(scene, camera);
 }
 
@@ -3200,6 +3462,14 @@ function setupControls() {
         if (e.button === 2) toggleSwingMode();
     });
     document.getElementById('swing-mode-btn').addEventListener('click', toggleSwingMode);
+
+    // 操作方法パネル：タッチ（クリック）で開閉
+    document.getElementById('controls-help-toggle').addEventListener('click', (e) => {
+        e.stopPropagation();
+        const body = document.getElementById('controls-help-body');
+        const hidden = body.classList.toggle('hidden');
+        document.getElementById('controls-help-hint').textContent = hidden ? '▶ タッチで開く' : '▼ タッチで閉じる';
+    });
 
     // キーボード操作（Spaceキーで投球開始、Shiftキーでミート⇔強振）
     window.addEventListener('keydown', (e) => {
@@ -3346,10 +3616,34 @@ function onWindowResize() {
     renderer.setSize(wrapper.clientWidth, wrapper.clientHeight);
 }
 
+// 演出の確認用：URLに ?demo=perfect（10本）/ ?demo=7（6〜9本）/ ?demo=5（5本）を付けて開くと、
+// 10球終了後の花火演出をすぐに再生できる（音を鳴らすため、最初にボタンをタップしてもらう）
+function setupDemoMode() {
+    const demo = new URLSearchParams(location.search).get('demo');
+    if (!demo) return;
+    const hr = demo === 'perfect' ? 10 : THREE.MathUtils.clamp(parseInt(demo, 10) || 10, 0, 10);
+    document.getElementById('modal-overlay').classList.add('hidden');
+    const btn = document.createElement('button');
+    btn.className = 'gian-btn absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-40 px-6 py-4 rounded-xl text-white font-black text-lg sm:text-2xl whitespace-nowrap';
+    btn.textContent = hr >= 10 ? '🎆 パーフェクト演出を再生' : `🎆 ホームラン${hr}本の演出を再生`;
+    document.getElementById('canvas-wrapper').appendChild(btn);
+    btn.addEventListener('click', async () => {
+        btn.remove();
+        await initAudio();
+        ballsLeft = 0;
+        hrCount = hr;
+        hitCount = hr;
+        totalScore = hr * 1000;
+        updateHUD();
+        showGameOver();
+    });
+}
+
 // 初期化実行
 window.onload = function () {
     initThree();
     setupControls();
+    setupDemoMode();
     requestAnimationFrame(animate);
 };
 </script>
