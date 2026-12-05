@@ -94,3 +94,16 @@
 このゲームのソースコードは [MITライセンス](LICENSE) で公開しています。
 改変・再配布は自由ですが、著作権表示とライセンス文を残してください。
 上記のライブラリとフォントは、それぞれのライセンスに従います。
+
+---
+
+## 🎆 演出の確認用URL
+
+URLの後ろに `?demo=…` を付けて開くと、10球終了後の花火演出をすぐに見られます。
+画面の真ん中のボタンを押すと再生が始まります（音を鳴らすため）。
+
+| 見たい演出 | URL |
+|---|---|
+| パーフェクト（10本） | https://terahub1.github.io/homerun-game/?demo=perfect |
+| 6〜9本（花火3発） | https://terahub1.github.io/homerun-game/?demo=7 |
+| 5本（花火1発） | https://terahub1.github.io/homerun-game/?demo=5 |
