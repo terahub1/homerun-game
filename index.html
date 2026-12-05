@@ -1,0 +1,3320 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ガキ大将のホームラン競争</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #1a202c;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        #canvas-wrapper {
+            position: relative;
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        /* パワプロ風UIバッジ */
+        .pawapuro-panel {
+            background: linear-gradient(180deg, rgba(20, 30, 50, 0.85) 0%, rgba(10, 15, 30, 0.95) 100%);
+            border: 3px solid #fbbf24;
+            box-shadow: 0 4px 15px rgba(0, 0, 0, 0.6), inset 0 0 10px rgba(251, 191, 36, 0.3);
+            border-radius: 12px;
+        }
+        .gian-btn {
+            background: linear-gradient(180deg, #f97316 0%, #c2410c 100%);
+            border: 3px solid #fef08a;
+            box-shadow: 0 4px 0 #7c2d12, 0 6px 12px rgba(0,0,0,0.5);
+            transition: transform 0.1s, box-shadow 0.1s;
+        }
+        .gian-btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 0 0 #7c2d12, 0 2px 6px rgba(0,0,0,0.5);
+        }
+        .result-banner {
+            animation: popIn 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+            text-shadow: 3px 3px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000;
+        }
+        @keyframes popIn {
+            0% { transform: scale(0.2) rotate(-10deg); opacity: 0; }
+            70% { transform: scale(1.1) rotate(3deg); opacity: 1; }
+            100% { transform: scale(1) rotate(0deg); opacity: 1; }
+        }
+        /* 燃える闘魂モード */
+        .tokon-banner {
+            animation: popIn 0.45s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards, tokonFlicker 0.18s 0.45s infinite alternate;
+            text-shadow: 0 0 12px #ff6a00, 0 0 28px #ff2a00, 3px 3px 0 #000, -2px -2px 0 #000;
+        }
+        @keyframes tokonFlicker {
+            from { filter: brightness(1); }
+            to { filter: brightness(1.4); }
+        }
+        #tokon-vignette {
+            box-shadow: inset 0 0 140px 50px rgba(255, 70, 0, 0.55);
+        }
+        #tokon-vignette.tokon-on {
+            animation: vignettePulse 0.8s infinite alternate;
+        }
+        @keyframes vignettePulse {
+            from { opacity: 0.6; }
+            to { opacity: 1; }
+        }
+        /* プルダウンの選択肢を読みやすく（暗い背景＋白文字、選択中はオレンジ） */
+        select {
+            color-scheme: dark;
+            cursor: pointer;
+        }
+        select option {
+            background-color: #0f172a;
+            color: #f8fafc;
+            font-weight: 700;
+        }
+        select option:checked {
+            background-color: #ea580c;
+            color: #ffffff;
+        }
+        /* レンジスライダーカスタマイズ */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 20px;
+            width: 20px;
+            border-radius: 50%;
+            background: #f97316;
+            border: 2px solid #fff;
+            cursor: pointer;
+            margin-top: -6px;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 8px;
+            cursor: pointer;
+            background: #475569;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <!-- 3Dキャンバスエリア -->
+    <div id="canvas-wrapper">
+        <canvas id="gameCanvas"></canvas>
+
+        <!-- 上部HUD: 残り球数・スコア・設定ボタン -->
+        <div class="absolute top-3 left-3 right-3 flex justify-between items-start pointer-events-none">
+            <!-- スコアボード -->
+            <div class="pawapuro-panel px-4 py-2 text-white flex items-center gap-4 pointer-events-auto">
+                <div>
+                    <div class="text-xs text-yellow-300 font-bold">のこり球数</div>
+                    <div class="text-2xl font-black tracking-wider"><span id="balls-left" class="text-orange-400">10</span> <span class="text-sm">/ 10</span></div>
+                </div>
+                <div class="h-8 w-0.5 bg-gray-600"></div>
+                <div>
+                    <div class="text-xs text-yellow-300 font-bold">ホームラン</div>
+                    <div class="text-2xl font-black text-red-400"><span id="hr-count">0</span> <span class="text-sm text-white">本</span></div>
+                </div>
+                <div class="h-8 w-0.5 bg-gray-600 hidden sm:block"></div>
+                <div class="hidden sm:block">
+                    <div class="text-xs text-yellow-300 font-bold">スコア</div>
+                    <div class="text-2xl font-black text-green-400"><span id="score-val">0</span> <span class="text-sm text-white">pts</span></div>
+                </div>
+            </div>
+
+            <div id="practice-badge" class="hidden pawapuro-panel px-3 py-2 text-sky-300 font-black text-sm pointer-events-auto" style="border-color:#38bdf8;"></div>
+            <!-- 設定トグルボタン -->
+            <div class="flex gap-2 pointer-events-auto">
+                <div id="tokon-badge" class="hidden pawapuro-panel px-3 py-2 text-orange-300 font-black text-sm" style="border-color:#ef4444;">🔥 闘魂モード中</div>
+                <button id="toggle-settings-btn" class="pawapuro-panel px-3 py-2 text-white font-bold text-sm hover:bg-slate-800 flex items-center gap-1">
+                    <span>⚙️ マシン設定</span>
+                </button>
+            </div>
+        </div>
+
+        <!-- マシン設定パネル（折りたたみ可能） -->
+        <div id="settings-panel" class="hidden absolute top-16 right-3 w-72 pawapuro-panel p-4 text-white z-20 overflow-y-auto" style="max-height: calc(100vh - 5rem);">
+            <div class="flex justify-between items-center mb-3 border-b border-gray-600 pb-2">
+                <h3 class="font-black text-yellow-300 text-base">⚾ ピッチングマシン設定</h3>
+                <button id="close-settings-btn" class="text-gray-400 hover:text-white font-bold">✕</button>
+            </div>
+            
+            <!-- 球速設定 -->
+            <div class="mb-4">
+                <div class="flex justify-between text-sm font-bold mb-1">
+                    <span>球速</span>
+                    <span id="speed-display" class="text-orange-400">110 km/h</span>
+                </div>
+                <input type="range" id="speed-slider" min="80" max="160" step="5" value="110" class="w-full">
+                <div class="flex justify-between text-xs text-gray-400 mt-1">
+                    <span>80km</span>
+                    <span>120km</span>
+                    <span>160km</span>
+                </div>
+            </div>
+
+            <!-- 球種設定 -->
+            <div class="mb-3">
+                <label class="block text-sm font-bold mb-1">変化球</label>
+                <select id="pitch-type-select" class="w-full bg-slate-800 border-2 border-slate-600 rounded-lg px-3 py-2 text-sm font-bold text-white focus:outline-none focus:border-orange-500">
+                    <option value="straight">ストレート（直球）</option>
+                    <option value="slider">スライダー（利き腕と逆へ曲がる）</option>
+                    <option value="curve">カーブ（斜めに大きく曲がり落ちる）</option>
+                    <option value="fork">フォーク（打者の手前で落ちる）</option>
+                    <option value="shoot">シュート（利き腕側へ食い込む）</option>
+                    <option value="sinker">シンカー／スクリュー（利き腕側へ沈む）</option>
+                    <option value="random">おまかせ（ランダム変化）</option>
+                </select>
+            </div>
+
+            <!-- ピッチャー利き腕設定 -->
+            <div class="mb-3">
+                <label class="block text-sm font-bold mb-1">ピッチャー利き腕</label>
+                <div class="grid grid-cols-2 gap-2 text-xs font-black">
+                    <button type="button" id="pitcher-right-btn" class="py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white">右投げ</button>
+                    <button type="button" id="pitcher-left-btn" class="py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300">左投げ</button>
+                </div>
+            </div>
+
+            <!-- ガキ大将打席設定 -->
+            <div class="mb-3">
+                <label class="block text-sm font-bold mb-1">ガキ大将打席</label>
+                <div class="grid grid-cols-2 gap-2 text-xs font-black">
+                    <button type="button" id="batter-right-btn" class="py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white">右打ち</button>
+                    <button type="button" id="batter-left-btn" class="py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300">左打ち</button>
+                </div>
+            </div>
+
+            <!-- ロックオン（ミートポイント補正）設定 -->
+            <div class="mb-2">
+                <label class="block text-sm font-bold mb-1">ロックオン（ミート補正）</label>
+                <div class="grid grid-cols-2 gap-2 text-xs font-black">
+                    <button type="button" id="lockon-on-btn" class="py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white">ON（自動補正）</button>
+                    <button type="button" id="lockon-off-btn" class="py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300">OFF（手動）</button>
+                </div>
+            </div>
+
+            <!-- 変化球ミートポイント表示（最終到達点を白い点線の〇で表示） -->
+            <div class="mb-2 mt-3">
+                <label class="block text-sm font-bold mb-1">変化球ミートポイント表示</label>
+                <div class="grid grid-cols-2 gap-2 text-xs font-black">
+                    <button type="button" id="breakpoint-on-btn" class="py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300">ON（到達点を表示）</button>
+                    <button type="button" id="breakpoint-off-btn" class="py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white">OFF</button>
+                </div>
+            </div>
+
+            <!-- すべて燃える闘魂モード設定 -->
+            <div class="mb-2 mt-3">
+                <label class="block text-sm font-bold mb-1 text-orange-300">🔥 すべて燃える闘魂モード</label>
+                <div class="grid grid-cols-2 gap-2 text-xs font-black">
+                    <button type="button" id="alltokon-on-btn" class="py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300">ON（全打席）</button>
+                    <button type="button" id="alltokon-off-btn" class="py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white">OFF</button>
+                </div>
+            </div>
+            <p class="text-xs text-gray-300 mt-2">※設定は次の投球から反映されます（闘魂モードは投球前ならすぐ反映）</p>
+        </div>
+
+        <!-- 打球結果表示 -->
+        <div id="feedback-overlay" class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-10 hidden">
+            <div id="result-title" class="result-banner text-5xl sm:text-7xl font-black text-yellow-300 tracking-wider mb-2">
+                ホームラン！！
+            </div>
+            <div id="result-sub" class="result-banner text-xl sm:text-2xl font-bold text-white bg-black/70 px-4 py-1 rounded-full">
+                飛距離 135m！
+            </div>
+        </div>
+
+        <!-- 燃える闘魂モード：画面ふちの炎ビネット＆発動バナー -->
+        <div id="tokon-vignette" class="absolute inset-0 pointer-events-none opacity-0 transition-opacity duration-500" style="z-index:5;"></div>
+        <div id="tokon-banner" class="hidden absolute top-1/3 left-0 right-0 pointer-events-none z-10 text-center">
+            <div class="tokon-banner text-4xl sm:text-6xl font-black text-orange-300 tracking-wider">🔥燃える闘魂モード🔥</div>
+            <div class="tokon-banner inline-block text-sm sm:text-lg font-bold text-white bg-red-900/80 px-4 py-1 rounded-full mt-2">芯でとらえればホームランボード直撃！</div>
+        </div>
+
+        <!-- 投球前の球種・球速予告バナー -->
+        <div id="pitch-announce" class="hidden absolute top-20 left-1/2 -translate-x-1/2 pawapuro-panel px-5 py-2 text-center pointer-events-none z-10 transition-all duration-200">
+            <div class="text-xs font-bold text-yellow-300 tracking-widest">NEXT PITCH</div>
+            <div class="flex items-center justify-center gap-2 mt-0.5">
+                <span id="announce-type" class="text-xl sm:text-2xl font-black text-white">ストレート</span>
+                <span id="announce-arrow" class="text-xl sm:text-2xl font-black text-orange-400">↓</span>
+                <span id="announce-speed" class="text-sm sm:text-base font-bold text-sky-300 bg-slate-900/80 px-2 py-0.5 rounded">110km/h</span>
+            </div>
+        </div>
+
+        <!-- ガキ大将の吹き出しメッセージ -->
+        <div id="gian-speech" class="absolute bottom-56 sm:bottom-52 left-4 sm:left-10 pawapuro-panel px-5 py-2.5 text-white pointer-events-none transition-opacity duration-300 opacity-0" style="width: min(25rem, calc(100vw - 2rem));">
+            <div class="text-xs font-bold text-orange-400 mb-0.5">ガキ大将</div>
+            <div id="gian-speech-text" class="text-sm sm:text-base font-bold leading-snug">「おれの打球は誰にも止められねえぞ！」</div>
+        </div>
+
+        <!-- 操作ガイド（プレイ中画面下部） -->
+        <div id="controls-bar" class="absolute bottom-3 left-3 right-3 flex justify-between items-end pointer-events-none">
+            <div class="pawapuro-panel px-3 py-2 text-xs sm:text-sm text-gray-200 pointer-events-auto">
+                <div class="font-bold text-yellow-300 mb-1">🎮 操作方法</div>
+                <div>🖱️ マウス移動：ミートカーソル移動</div>
+                <div>⌨️ Spaceキー / ボタン：投球開始</div>
+                <div>🖱️ 左クリック：フルスイング！</div>
+                <div>🖱️ 右クリック / Shift / ボタン：ミート⇔強振</div>
+            </div>
+
+            <div class="flex gap-2 pointer-events-auto items-end">
+                <button id="swing-mode-btn" class="px-4 py-3 rounded-xl font-black text-base sm:text-lg tracking-wider border-[3px] border-yellow-100" style="box-shadow: 0 4px 0 rgba(0,0,0,0.45), 0 6px 12px rgba(0,0,0,0.5);">
+                    💥 強振
+                </button>
+                <button id="pitch-btn" class="gian-btn px-6 py-3 rounded-xl text-white font-black text-lg sm:text-xl tracking-wider">
+                    ⚾ 投球開始 (Space)
+                </button>
+            </div>
+        </div>
+
+        <!-- スタート画面 / リザルト画面モーダル -->
+        <div id="modal-overlay" class="absolute inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-30">
+            <div class="pawapuro-panel max-w-3xl w-full p-6 sm:px-10 text-center text-white max-h-[95vh] overflow-y-auto">
+                <div class="inline-block bg-orange-600 text-yellow-200 text-xs font-black px-3 py-1 rounded-full mb-2 border border-yellow-300">
+                    3D野球アクション
+                </div>
+                <h1 id="modal-title" class="text-3xl sm:text-4xl font-black text-yellow-300 mb-3 drop-shadow whitespace-nowrap">
+                    ガキ大将のホームラン競争
+                </h1>
+                <p id="modal-desc" class="text-sm text-gray-200 mb-5 leading-relaxed text-left">
+                    ガキ大将が10球勝負のホームラン競争に挑戦！何本スタンドへ放り込めるか？<br>
+                    ボールの到達点を示す<span class="text-red-400 font-bold">「〇マーカー」</span>にカーソルを合わせ、タイミングよくフルスイング！<br>
+                    <span class="text-red-300 font-bold">💥強振</span>は当たる範囲が狭いぶん一発が出やすく、<span class="text-yellow-300 font-bold">🎯ミート</span>は当たる範囲が広くヒットや長打が出やすい（右クリック / Shiftで切り替え）。<br>
+                    ホームランボード直撃は+4000点の特大ボーナス！<br>
+                    <span class="text-orange-300 font-bold">🔥6〜10球目のどこかで「燃える闘魂モード」発動！芯でとらえた打球は、ポール際からでも曲がってホームランボードへ！</span>
+                </p>
+
+                <!-- リザルト詳細（終了時のみ表示） -->
+                <div id="result-summary" class="hidden bg-slate-900/80 rounded-xl p-4 mb-5 border border-slate-700">
+                    <div class="grid grid-cols-3 gap-2 text-center mb-3">
+                        <div>
+                            <div class="text-xs text-gray-400">ホームラン</div>
+                            <div id="final-hr" class="text-2xl font-black text-red-400">0本</div>
+                        </div>
+                        <div>
+                            <div class="text-xs text-gray-400">ヒット数</div>
+                            <div id="final-hit" class="text-2xl font-black text-blue-400">0本</div>
+                        </div>
+                        <div>
+                            <div class="text-xs text-gray-400">トータルスコア</div>
+                            <div id="final-score" class="text-2xl font-black text-green-400">0</div>
+                        </div>
+                    </div>
+                    <div id="gian-rank-comment" class="text-sm font-bold text-yellow-300 border-t border-slate-700 pt-2">
+                        「まあまあだな！次は全部ホームランだ！」
+                    </div>
+                </div>
+
+                <!-- 初期マシン設定（スタート画面でも調整可能） -->
+                <div class="bg-slate-800/90 rounded-xl p-3 mb-5 text-left border border-slate-600">
+                    <div class="text-xs font-bold text-yellow-300 mb-2">⚾ 初期マシン・打席設定</div>
+                    <div class="flex items-center justify-between text-xs mb-2">
+                        <span>球速: <strong id="modal-speed-val" class="text-orange-400">110 km/h</strong></span>
+                        <input type="range" id="modal-speed-slider" min="80" max="160" step="5" value="110" class="w-36">
+                    </div>
+                    <div class="flex items-center justify-between text-xs mb-2">
+                        <span>球種:</span>
+                        <select id="modal-pitch-select" class="bg-slate-900 border border-slate-600 rounded px-2 py-1 text-white font-bold">
+                            <option value="straight">ストレート</option>
+                            <option value="slider">スライダー</option>
+                            <option value="curve">カーブ</option>
+                            <option value="fork">フォーク</option>
+                            <option value="shoot">シュート</option>
+                            <option value="sinker">シンカー／スクリュー</option>
+                            <option value="random">おまかせ</option>
+                        </select>
+                    </div>
+                    <div class="grid grid-cols-2 gap-2 text-xs mt-2">
+                        <div class="flex items-center justify-between bg-slate-900/70 px-2 py-1 rounded">
+                            <span>投手:</span>
+                            <select id="modal-pitcher-hand" class="bg-transparent text-orange-300 font-bold focus:outline-none">
+                                <option value="right">右投げ</option>
+                                <option value="left">左投げ</option>
+                            </select>
+                        </div>
+                        <div class="flex items-center justify-between bg-slate-900/70 px-2 py-1 rounded">
+                            <span>打席:</span>
+                            <select id="modal-batter-side" class="bg-transparent text-orange-300 font-bold focus:outline-none">
+                                <option value="right">右打ち</option>
+                                <option value="left">左打ち</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-between bg-slate-900/70 px-2 py-1 rounded text-xs mt-2">
+                        <span>ロックオン（ミートポイント補正）:</span>
+                        <select id="modal-lockon" class="bg-transparent text-yellow-300 font-bold focus:outline-none">
+                            <option value="on">ON（自動微調整）</option>
+                            <option value="off">OFF</option>
+                        </select>
+                    </div>
+                    <div class="flex items-center justify-between bg-slate-900/70 px-2 py-1 rounded text-xs mt-2">
+                        <span>変化球ミートポイント表示:</span>
+                        <select id="modal-breakpoint" class="bg-transparent text-white font-bold focus:outline-none">
+                            <option value="off">OFF</option>
+                            <option value="on">ON（到達点を表示）</option>
+                        </select>
+                    </div>
+                    <div class="flex items-center justify-between bg-slate-900/70 px-2 py-1 rounded text-xs mt-2">
+                        <span class="text-orange-300">🔥 すべて燃える闘魂モード:</span>
+                        <select id="modal-alltokon" class="bg-transparent text-orange-300 font-bold focus:outline-none">
+                            <option value="off">OFF</option>
+                            <option value="on">ON（全打席）</option>
+                        </select>
+                    </div>
+                </div>
+
+                <button id="start-game-btn" class="gian-btn w-full py-3.5 rounded-xl text-white font-black text-xl tracking-wider">
+                    バッターボックスへ立つ！
+                </button>
+
+                <!-- 実践モード（球速・球種はランダム。上の球速/球種設定は使わない） -->
+                <div class="mt-4 bg-slate-800/90 rounded-xl p-3 border border-slate-600 text-left">
+                    <div class="text-sm font-black text-sky-300 mb-1">⚔️ 慣れてきた向け！実践モード</div>
+                    <div class="text-xs text-gray-300 mb-2">球速は範囲内でランダム、変化球もランダムで1球ずつ変わります。</div>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button type="button" class="practice-btn rounded-lg py-2 font-black text-white border-2 border-emerald-200" style="background:linear-gradient(180deg,#22c55e,#15803d)" data-level="beginner">
+                            初級<div class="text-[11px] font-bold opacity-90">80〜110km/h</div>
+                        </button>
+                        <button type="button" class="practice-btn rounded-lg py-2 font-black text-white border-2 border-sky-200" style="background:linear-gradient(180deg,#3b82f6,#1d4ed8)" data-level="intermediate">
+                            中級<div class="text-[11px] font-bold opacity-90">115〜140km/h</div>
+                        </button>
+                        <button type="button" class="practice-btn rounded-lg py-2 font-black text-white border-2 border-rose-200" style="background:linear-gradient(180deg,#ef4444,#b91c1c)" data-level="advanced">
+                            上級<div class="text-[11px] font-bold opacity-90">145〜160km/h</div>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+/**
+ * ガキ大将のホームラン競争 - 3Dゲームエンジン
+ * Three.js + Tone.js による単一ファイル完全実装
+ */
+
+// --- グローバル変数・ゲーム状態 ---
+const GAME_STATE = {
+    IDLE: 'IDLE',           // 投球待機中
+    WINDUP: 'WINDUP',       // ピッチングマシン動作中
+    PITCHING: 'PITCHING',   // ボール飛行中（打撃可能）
+    HIT: 'HIT',             // 打球飛行中
+    RESULT: 'RESULT',       // 結果表示中
+    GAMEOVER: 'GAMEOVER'    // 10球終了
+};
+
+let currentState = GAME_STATE.IDLE;
+let ballsLeft = 10;
+let hrCount = 0;
+let hitCount = 0;
+let totalScore = 0;
+
+// マシン設定
+let pitchSpeedKmh = 110;
+let currentPitchKmh = 110;  // この1球の実際の球速
+// 実践モード（null=通常）
+const PRACTICE_LEVELS = {
+    beginner:     { label: '初級', min: 80,  max: 110 },
+    intermediate: { label: '中級', min: 115, max: 140 },
+    advanced:     { label: '上級', min: 145, max: 160 }
+};
+let practiceLevel = null;
+let selectedPitchType = 'straight';
+let activePitchType = 'straight';
+let pitcherHand = 'right'; // 'right' | 'left'
+let batterSide = 'right';  // 'right' | 'left'
+let lockOnEnabled = true;  // ロックオン（ミートポイント自動補正）
+let breakPointEnabled = false; // 変化球ミートポイント表示（最終到達点を白い点線で表示）
+let finalPointMarker = null;
+
+// ミート / 強振（パワプロ風）
+// hitRadius: 当たる範囲, perfectRadius: 真芯の範囲, *Carry: [基本, 当たりの質ぶん, ランダムぶん] の飛距離(m)
+const SWING_MODES = {
+    meet: {
+        label: 'ミート', hitRadius: 0.86, perfectRadius: 0.15, perfectHomerun: false,
+        perfectCarry: [76, 42], sweetCarry: [42, 30, 22], midCarry: [20, 38, 20],
+        sweetTiming: 0.55, midLaunchBase: 14, midLaunchSlope: 38, weakFlyChance: 0.5,
+        cursorScale: 1.3, ringColor: 0xfacc15, dotColor: 0xf97316
+    },
+    power: {
+        label: '強振', hitRadius: 0.52, perfectRadius: 0.17, perfectHomerun: true,
+        perfectCarry: [0, 0], sweetCarry: [74, 42, 24], midCarry: [46, 54, 24],
+        sweetTiming: 0.8, midLaunchBase: 24, midLaunchSlope: 26, weakFlyChance: 0.75,
+        cursorScale: 0.78, ringColor: 0xef4444, dotColor: 0xffffff
+    }
+};
+let swingMode = 'power'; // デフォルトは強振
+let cursorOuterRing = null, cursorCoreDot = null;
+
+// カーソル＆スイング制御
+let rawCursorPos = { x: 0, y: 0.92 }; // プレイヤーが操作している生のカーソル位置
+let cursorNorm = { x: 0, y: 0 }; // -1.0 ~ 1.0 (ストライクゾーン基準)
+let isSwinging = false;
+let swingTimer = 0;
+let hasSwungThisPitch = false;
+let pitchPassTimer = -1;   // ボールが捕手位置を通過してからの経過時間（-1=未通過）
+let swingTiming = '';      // 空振りの理由：'early' / 'late' / 'miss'
+let swingAim = { x: 0, y: 0.92 };
+// スイング軌道制御（バットの芯が必ずミートカーソルを通過するよう逆算する）
+const SWING_DURATION = 0.34;   // スイング全体の時間
+const SWING_CONTACT_T = 0.07;  // クリックからバットの芯がカーソル位置を通過するまでの時間
+const SWING_GRACE = 0.16;      // 早振りでもスイング中にボールが来れば当たる猶予時間
+const SWEET_SPOT_LOCAL = new THREE.Vector3(0, 0.74, 0); // バット内の芯の位置
+let swingContactU = 0.5;
+let swingRollExtra = 0;
+// 芯の上下軌道制御（真ん中=レベル、低め=アッパー、高め=やや上から叩く）
+const SWING_PATH_SAMPLES = 120;
+let swingNaturalY = new Float32Array(SWING_PATH_SAMPLES + 1); // 補正なしの芯の高さ
+let swingPathSlope = 0;   // 進行度u あたりの目標上昇量
+let swingPathAngleDeg = 0;   // コースに合わせたバット角度の追加補正
+let swingOffset = new THREE.Vector3();
+let swingCanHit = false;
+let hitLaunchDelay = 0;
+// ボール物理データ
+let ballPos = new THREE.Vector3();
+let pitchProgress = 0; // 0 (マウンド) -> 1 (ホームベース)
+let pitchDuration = 0.8;
+let pitchStartPos = new THREE.Vector3(-0.62, 2.28, -18.0);
+let pitchTargetPos = new THREE.Vector3(0, 0.85, 0);
+let pitchBreakOffset = new THREE.Vector3(0, 0, 0);
+
+// 打球物理データ
+let hitVel = new THREE.Vector3();
+let hitGravity = -18.0;
+let maxHitDistance = 0;
+let isHomeRun = false;
+let hitBoardBonus = false;
+
+// --- 燃える闘魂モード ---
+let tokonPitchNumber = 6 + Math.floor(Math.random() * 5); // 6〜10球目のどれか1球
+let tokonActive = false;
+let allTokonEnabled = false; // 「すべて燃える闘魂モード」（デフォルトOFF）
+let tokonTime = 0;
+let tokonAuraSprite = null, tokonLight = null, ballGlowSprite = null;
+let firePool = [];
+let firePoolIdx = 0;
+let auraEmitAcc = 0;
+let boardFlashTimer = 0;
+const boardHoming = {
+    active: false, t: 0, duration: 2.4, bent: false, pole: 0,
+    p0: new THREE.Vector3(), p1: new THREE.Vector3(), p2: new THREE.Vector3(), p3: new THREE.Vector3()
+};
+const _homingPrev = new THREE.Vector3();
+const _prevBallPos = new THREE.Vector3();
+const FENCE_R = 95;            // 外野フェンスまでの距離
+const FENCE_TOP_CLEAR = 4.6;   // フェンス4.2m＋ラバー上端4.5m＋ボール半径
+
+// Three.js シーン要素
+let scene, camera, renderer;
+let gianGroup, gianHeadGroup, batPivot, leftArm, rightArm;
+let machineArmGroup, machineLeftArmGroup, heldBallMesh;
+let machineDisplayCanvas = null, machineDisplayTex = null;
+
+// ピッチングロボの胸のLCDに球速を表示
+function drawMachineDisplay() {
+    if (!machineDisplayCanvas) return;
+    const ctx = machineDisplayCanvas.getContext('2d');
+    ctx.fillStyle = '#0b2e1f';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.fillStyle = '#86efac';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 64px monospace';
+    ctx.fillText(String(practiceLevel && currentState !== GAME_STATE.IDLE ? currentPitchKmh : (practiceLevel ? '??' : pitchSpeedKmh)), 104, 66);
+    ctx.font = 'bold 30px monospace';
+    ctx.fillText('km/h', 208, 80);
+    if (machineDisplayTex) machineDisplayTex.needsUpdate = true;
+}
+let ballMesh, ballShadowMesh, pitchMarkerMesh;
+let strikeZoneGroup, cursorGroup;
+let hrBoardMesh, hrBoardGlow;
+let fireworks = [];
+let lastTime = 0;
+let windupTimer = 0;
+
+// サウンド関連 (Tone.js)
+let soundInitialized = false;
+let batSynth, hitNoise, hrSynth, missSynth, machineSynth;
+
+// --- サウンド初期化 ---
+async function initAudio() {
+    if (soundInitialized) return;
+    try {
+        await Tone.start();
+        batSynth = new Tone.PolySynth(Tone.Synth, {
+            oscillator: { type: 'sine' },
+            envelope: { attack: 0.005, decay: 0.4, sustain: 0.1, release: 0.8 }
+        }).toDestination();
+        batSynth.volume.value = -4;
+
+        hitNoise = new Tone.NoiseSynth({
+            noise: { type: 'white' },
+            envelope: { attack: 0.001, decay: 0.15, sustain: 0 }
+        }).toDestination();
+
+        missSynth = new Tone.NoiseSynth({
+            noise: { type: 'pink' },
+            envelope: { attack: 0.02, decay: 0.2, sustain: 0 }
+        }).toDestination();
+        missSynth.volume.value = -8;
+
+        hrSynth = new Tone.PolySynth(Tone.Synth, {
+            oscillator: { type: 'triangle' },
+            envelope: { attack: 0.02, decay: 0.3, sustain: 0.2, release: 0.5 }
+        }).toDestination();
+        hrSynth.volume.value = -3;
+
+        machineSynth = new Tone.MembraneSynth().toDestination();
+        machineSynth.volume.value = -10;
+
+        soundInitialized = true;
+    } catch (e) {
+        console.warn("Audio init skipped:", e);
+    }
+}
+
+function playSound(type) {
+    if (!soundInitialized) return;
+    const now = Tone.now();
+    try {
+        if (type === 'pitch') {
+            machineSynth.triggerAttackRelease("C2", "8n", now);
+        } else if (type === 'swing') {
+            missSynth.triggerAttackRelease("16n", now);
+        } else if (type === 'hit') {
+            hitNoise.triggerAttackRelease("16n", now);
+            batSynth.triggerAttackRelease(["C5", "G5"], "8n", now);
+        } else if (type === 'homerun') {
+            hitNoise.triggerAttackRelease("8n", now);
+            batSynth.triggerAttackRelease(["E5", "B5", "E6"], "4n", now);
+            hrSynth.triggerAttackRelease("C5", "8n", now + 0.2);
+            hrSynth.triggerAttackRelease("E5", "8n", now + 0.35);
+            hrSynth.triggerAttackRelease("G5", "8n", now + 0.5);
+            hrSynth.triggerAttackRelease(["C6", "E6", "G6"], "2n", now + 0.65);
+        } else if (type === 'board') {
+            hrSynth.triggerAttackRelease(["G5", "B5", "D6", "G6"], "2n", now);
+        } else if (type === 'tokon') {
+            machineSynth.triggerAttackRelease("C1", "4n", now);
+            hrSynth.triggerAttackRelease("G4", "16n", now + 0.05);
+            hrSynth.triggerAttackRelease("C5", "16n", now + 0.15);
+            hrSynth.triggerAttackRelease("E5", "16n", now + 0.25);
+            hrSynth.triggerAttackRelease(["G5", "C6"], "4n", now + 0.35);
+        } else if (type === 'homing') {
+            hitNoise.triggerAttackRelease("4n", now);
+            batSynth.triggerAttackRelease(["A5", "E6"], "8n", now);
+        }
+    } catch (e) {}
+}
+
+// --- 3Dシーン構築 ---
+function initThree() {
+    const canvas = document.getElementById('gameCanvas');
+    const wrapper = document.getElementById('canvas-wrapper');
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x38bdf8);
+    scene.fog = new THREE.FogExp2(0x7dd3fc, 0.0045);
+
+    // パワプロ・プロスピ風カメラ（キャッチャー後方・やや上から見下ろす構図）
+    camera = new THREE.PerspectiveCamera(42, wrapper.clientWidth / wrapper.clientHeight, 0.1, 300);
+    camera.position.set(0, 2.35, 4.6);
+    camera.lookAt(0, 1.1, -12);
+
+    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+    renderer.setSize(wrapper.clientWidth, wrapper.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    setupLights();
+    buildStadium();
+    buildGian();
+    buildStrikeZoneAndCursor();
+    buildBall();
+    buildTokonEffects();
+
+    window.addEventListener('resize', onWindowResize);
+}
+
+function setupLights() {
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xfffbeb, 0.9);
+    dirLight.position.set(18, 35, 22);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.width = 2048;
+    dirLight.shadow.mapSize.height = 2048;
+    dirLight.shadow.camera.near = 0.5;
+    dirLight.shadow.camera.far = 140;
+    const d = 35;
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
+}
+
+function buildStadium() {
+    // 外野天然芝グラウンド
+    const grassGeo = new THREE.CircleGeometry(140, 64);
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.85 });
+    const grass = new THREE.Mesh(grassGeo, grassMat);
+    grass.rotation.x = -Math.PI / 2;
+    grass.receiveShadow = true;
+    scene.add(grass);
+
+    // 内野アンツーカー（土）
+    const dirtGeo = new THREE.CircleGeometry(28, 48);
+    const dirtMat = new THREE.MeshStandardMaterial({ color: 0xc28550, roughness: 0.95 });
+    const dirt = new THREE.Mesh(dirtGeo, dirtMat);
+    dirt.rotation.x = -Math.PI / 2;
+    dirt.position.set(0, 0.005, -13.5);
+    dirt.receiveShadow = true;
+    scene.add(dirt);
+
+    // バッターボックス周辺の土
+    const homeDirt = new THREE.Mesh(new THREE.CircleGeometry(3.8, 32), dirtMat);
+    homeDirt.rotation.x = -Math.PI / 2;
+    homeDirt.position.set(0, 0.006, 0);
+    homeDirt.receiveShadow = true;
+    scene.add(homeDirt);
+
+    // 白線（バッターボックス・ファウルライン）
+    const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    function addLine(w, l, x, y, z, rotY = 0) {
+        const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, l), lineMat);
+        mesh.rotation.x = -Math.PI / 2;
+        mesh.rotation.z = rotY;
+        mesh.position.set(x, y, z);
+        scene.add(mesh);
+    }
+    // 右バッターボックス
+    addLine(0.06, 1.8, -0.52, 0.01, 0);
+    addLine(0.06, 1.8, -1.42, 0.01, 0);
+    addLine(0.96, 0.06, -0.97, 0.01, -0.9);
+    addLine(0.96, 0.06, -0.97, 0.01, 0.9);
+
+    // 左バッターボックス
+    addLine(0.06, 1.8, 0.52, 0.01, 0);
+    addLine(0.06, 1.8, 1.42, 0.01, 0);
+    addLine(0.96, 0.06, 0.97, 0.01, -0.9);
+    addLine(0.96, 0.06, 0.97, 0.01, 0.9);
+
+    // ファウルライン
+    // ホームベースからフェンス（95m）のポール根元まで真っ直ぐ45°に引く
+    // 外野からでも見えるよう少し太めに（判定は線の中心＝45°、線上はフェア）
+    addLine(0.22, 134, -47.38, 0.012, -47.38, Math.PI / 4);
+    addLine(0.22, 134, 47.38, 0.012, -47.38, -Math.PI / 4);
+
+    // 外野ポール（ファウルライン延長上・フェンス上に立つ黄色いポール）
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4, metalness: 0.2 });
+    const poleNetMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3, transparent: true, opacity: 0.35, side: THREE.DoubleSide });
+    const POLE_DIST = 95 / Math.SQRT2; // 67.18
+    const POLE_H = 18;
+    [-1, 1].forEach(side => {
+        const poleG = new THREE.Group();
+        poleG.position.set(side * POLE_DIST, 0, -POLE_DIST);
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, POLE_H, 16), poleMat);
+        pole.position.y = POLE_H / 2;
+        pole.castShadow = true;
+        poleG.add(pole);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 10), poleMat);
+        cap.position.y = POLE_H;
+        poleG.add(cap);
+        // フェア側に付いた網（ウイング）
+        const net = new THREE.Mesh(new THREE.PlaneGeometry(1.1, POLE_H - 4.6), poleNetMat);
+        net.position.set(-side * 0.55 * Math.SQRT1_2, 4.6 + (POLE_H - 4.6) / 2, -0.55 * Math.SQRT1_2);
+        net.rotation.y = -side * Math.PI / 4; // フェンスに沿わせる
+        poleG.add(net);
+        scene.add(poleG);
+    });
+
+    // 一塁・二塁・三塁ベース（塁間27.43m）
+    const baseMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 });
+    const BASE_D = 27.43 / Math.SQRT2; // 19.40
+    [
+        [BASE_D, -BASE_D],      // 一塁（キャッチャー視点で右）
+        [0, -BASE_D * 2],       // 二塁
+        [-BASE_D, -BASE_D]      // 三塁（左）
+    ].forEach(([bx, bz]) => {
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.08, 0.38), baseMat);
+        base.position.set(bx, 0.04, bz);
+        base.rotation.y = Math.PI / 4;
+        base.castShadow = true;
+        base.receiveShadow = true;
+        scene.add(base);
+    });
+
+    // ホームベース
+    const plateShape = new THREE.Shape();
+    plateShape.moveTo(-0.215, 0.15);
+    plateShape.lineTo(0.215, 0.15);
+    plateShape.lineTo(0.215, -0.05);
+    plateShape.lineTo(0, -0.22);
+    plateShape.lineTo(-0.215, -0.05);
+    plateShape.closePath();
+    const plateGeo = new THREE.ShapeGeometry(plateShape);
+    const plate = new THREE.Mesh(plateGeo, lineMat);
+    plate.rotation.x = -Math.PI / 2;
+    plate.position.set(0, 0.012, 0);
+    scene.add(plate);
+
+    // ピッチャーマウンド＆ピッチングロボ
+    const moundGeo = new THREE.CylinderGeometry(1.4, 2.2, 0.22, 24);
+    const mound = new THREE.Mesh(moundGeo, dirtMat);
+    mound.position.set(0, 0.11, -18.44);
+    mound.receiveShadow = true;
+    scene.add(mound);
+
+    const machineGroup = new THREE.Group();
+    machineGroup.position.set(0, 0.22, -18.44);
+
+    // オリジナル「ピッチングロボ」マテリアル（ミントグリーン×クリーム）
+    const robotMainMat = new THREE.MeshStandardMaterial({ color: 0x14b8a6, roughness: 0.35, metalness: 0.2 });
+    const robotDarkMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.4, metalness: 0.3 });
+    const robotCreamMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.4 });
+    const robotJointMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.35 });
+    const robotTireMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.8 });
+    const robotVisorMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.4 });
+    const robotLedMat = new THREE.MeshBasicMaterial({ color: 0x67e8f9 });
+    const robotAccentMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, metalness: 0.4, roughness: 0.3 });
+    const gloveMat = new THREE.MeshStandardMaterial({ color: 0x9a5b2e, roughness: 0.6 });
+
+    // 1. 車輪付きの土台（左右の大きな車輪＋前後のキャスター）
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.58, 0.3, 32), robotDarkMat);
+    base.position.y = 0.34;
+    base.castShadow = true;
+    machineGroup.add(base);
+    const baseRim = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.05, 10, 40), robotMainMat);
+    baseRim.rotation.x = Math.PI / 2;
+    baseRim.position.y = 0.48;
+    machineGroup.add(baseRim);
+    [-1, 1].forEach(side => {
+        const tire = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.14, 28), robotTireMat);
+        tire.rotation.z = Math.PI / 2;
+        tire.position.set(side * 0.62, 0.28, 0);
+        tire.castShadow = true;
+        machineGroup.add(tire);
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.15, 24), robotCreamMat);
+        hub.rotation.z = Math.PI / 2;
+        hub.position.set(side * 0.63, 0.28, 0);
+        machineGroup.add(hub);
+        const hubCap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.16, 16), robotMainMat);
+        hubCap.rotation.z = Math.PI / 2;
+        hubCap.position.set(side * 0.64, 0.28, 0);
+        machineGroup.add(hubCap);
+    });
+    [0.36, -0.36].forEach(cz => {
+        const casterArm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.06), robotJointMat);
+        casterArm.position.set(0, 0.16, cz);
+        machineGroup.add(casterArm);
+        const caster = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.06, 18), robotTireMat);
+        caster.rotation.z = Math.PI / 2;
+        caster.position.set(0, 0.08, cz);
+        machineGroup.add(caster);
+    });
+
+    // 2. 胴体（たまご型）＋クリームの前面パネル＋球速表示LCD
+    const torsoBody = new THREE.Mesh(new THREE.SphereGeometry(0.44, 30, 24), robotMainMat);
+    torsoBody.scale.set(1.0, 1.05, 0.9);
+    torsoBody.position.set(0, 0.9, 0);
+    torsoBody.castShadow = true;
+    machineGroup.add(torsoBody);
+    const frontPanel = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.5, 0.08), robotCreamMat);
+    frontPanel.position.set(0, 0.86, 0.36);
+    machineGroup.add(frontPanel);
+    const lcdFrame = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.2, 0.04), robotJointMat);
+    lcdFrame.position.set(0, 0.94, 0.41);
+    machineGroup.add(lcdFrame);
+    // LCD：投球前に次の球速を表示する
+    machineDisplayCanvas = document.createElement('canvas');
+    machineDisplayCanvas.width = 256;
+    machineDisplayCanvas.height = 128;
+    machineDisplayTex = new THREE.CanvasTexture(machineDisplayCanvas);
+    const lcd = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.16), new THREE.MeshBasicMaterial({ map: machineDisplayTex }));
+    lcd.position.set(0, 0.94, 0.432);
+    machineGroup.add(lcd);
+    drawMachineDisplay();
+    // パネル下の操作ボタン
+    [-0.12, 0, 0.12].forEach((bx, i) => {
+        const btn = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.03, 14),
+            i === 1 ? robotAccentMat : robotDarkMat);
+        btn.rotation.x = Math.PI / 2;
+        btn.position.set(bx, 0.72, 0.41);
+        machineGroup.add(btn);
+    });
+    // 首のリング
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.1, 24), robotJointMat);
+    neck.position.y = 1.32;
+    machineGroup.add(neck);
+    // 背中のバッテリーパックと配管
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.5, 0.2), robotDarkMat);
+    pack.position.set(0, 0.95, -0.42);
+    pack.castShadow = true;
+    machineGroup.add(pack);
+    const hoseCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0.2, 1.12, -0.5),
+        new THREE.Vector3(0.42, 0.95, -0.42),
+        new THREE.Vector3(0.44, 0.7, -0.2),
+        new THREE.Vector3(0.34, 0.52, 0.05)
+    ]);
+    const hose = new THREE.Mesh(new THREE.TubeGeometry(hoseCurve, 24, 0.035, 10, false), robotAccentMat);
+    machineGroup.add(hose);
+
+    // 3. 頭部（丸いカプセル頭＋黒いバイザーにLEDの目＋アンテナ＋ボール供給口）
+    const robotHead = new THREE.Group();
+    robotHead.position.set(0, 1.66, 0.02);
+    const headShell = new THREE.Mesh(new THREE.SphereGeometry(0.38, 32, 26), robotMainMat);
+    headShell.scale.set(1.12, 0.92, 1.0);
+    headShell.castShadow = true;
+    robotHead.add(headShell);
+    const visor = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.392, 0.392, 0.22, 36, 1, true, -1.05, 2.1),
+        robotVisorMat
+    );
+    visor.scale.set(1.12, 1, 1.0);
+    visor.position.y = 0.02;
+    robotHead.add(visor);
+    [-1, 1].forEach(side => {
+        const eye = new THREE.Mesh(new THREE.CircleGeometry(0.055, 20), robotLedMat);
+        eye.position.set(side * 0.14, 0.03, 0.392);
+        robotHead.add(eye);
+        // 頭の左右のボルト
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.08, 20), robotJointMat);
+        bolt.rotation.z = Math.PI / 2;
+        bolt.position.set(side * 0.43, 0.0, 0);
+        robotHead.add(bolt);
+    });
+    // LEDの口（にっこりライン）
+    const ledMouth = new THREE.Mesh(new THREE.TorusGeometry(0.07, 0.012, 6, 20, Math.PI), robotLedMat);
+    ledMouth.rotation.z = Math.PI;
+    ledMouth.position.set(0, -0.05, 0.392);
+    robotHead.add(ledMouth);
+    // アンテナ
+    const antenna = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.22, 8), robotJointMat);
+    antenna.position.set(0.16, 0.42, 0.05);
+    antenna.rotation.z = -0.25;
+    robotHead.add(antenna);
+    const antennaTip = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 12), robotAccentMat);
+    antennaTip.position.set(0.19, 0.53, 0.05);
+    robotHead.add(antennaTip);
+    // 頭の後ろのボール供給口（じょうご）
+    const hopper = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.1, 0.24, 28, 1, true), robotCreamMat);
+    hopper.material = robotCreamMat.clone();
+    hopper.material.side = THREE.DoubleSide;
+    hopper.position.set(0, 0.38, -0.22);
+    hopper.rotation.x = -0.35;
+    robotHead.add(hopper);
+    const hopperRim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.025, 8, 28), robotMainMat);
+    hopperRim.position.set(0, 0.49, -0.26);
+    hopperRim.rotation.x = Math.PI / 2 - 0.35;
+    robotHead.add(hopperRim);
+    machineGroup.add(robotHead);
+
+    // 4. 投球アーム（関節付きのメカアーム。投げる腕の先はグローブでボールを持つ）
+    function createRobotPitchArm(isThrowingArm) {
+        const armRoot = new THREE.Group();
+        const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.12, 16, 16), robotMainMat);
+        armRoot.add(shoulder);
+        const upperArm = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.065, 0.26, 16), robotCreamMat);
+        upperArm.position.set(0, 0.19, 0);
+        armRoot.add(upperArm);
+        const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.16, 16), robotJointMat);
+        elbow.rotation.z = Math.PI / 2;
+        elbow.position.set(0, 0.34, 0.02);
+        armRoot.add(elbow);
+        const foreArm = new THREE.Mesh(new THREE.CylinderGeometry(0.066, 0.06, 0.26, 16), robotCreamMat);
+        foreArm.position.set(0, 0.48, 0.04);
+        armRoot.add(foreArm);
+        const wrist = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.05, 16), robotDarkMat);
+        wrist.position.set(0, 0.62, 0.05);
+        armRoot.add(wrist);
+
+        if (isThrowingArm) {
+            // ボールを包むグローブ
+            const glove = new THREE.Mesh(new THREE.SphereGeometry(0.13, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.62), gloveMat);
+            glove.scale.set(1.1, 0.8, 1.0);
+            glove.rotation.x = Math.PI * 0.85;
+            glove.position.set(0, 0.74, 0.08);
+            glove.castShadow = true;
+            armRoot.add(glove);
+            const gloveLace = new THREE.Mesh(new THREE.TorusGeometry(0.12, 0.012, 6, 24), new THREE.MeshStandardMaterial({ color: 0x5b3415 }));
+            gloveLace.rotation.x = Math.PI / 2 - 0.4;
+            gloveLace.position.set(0, 0.77, 0.1);
+            armRoot.add(gloveLace);
+            heldBallMesh = new THREE.Mesh(
+                new THREE.SphereGeometry(0.065, 16, 16),
+                new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 })
+            );
+            heldBallMesh.position.set(0, 0.8, 0.13);
+            armRoot.add(heldBallMesh);
+        } else {
+            // 反対の腕は丸いグリッパー
+            const gripper = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 16), robotCreamMat);
+            gripper.position.set(0, 0.7, 0.06);
+            armRoot.add(gripper);
+        }
+        return armRoot;
+    }
+
+    // 投球腕（右投げ時はキャッチャー視点で左肩 x = -0.44 に配置し、頭上高く掲げる）
+    machineArmGroup = createRobotPitchArm(true);
+    machineArmGroup.position.set(-0.44, 1.12, 0.05);
+    machineArmGroup.rotation.set(0.15, 0, 0.22);
+    machineGroup.add(machineArmGroup);
+
+    // 反対側の控え腕（下ろしておく）
+    machineLeftArmGroup = createRobotPitchArm(false);
+    machineLeftArmGroup.position.set(0.44, 1.1, 0.05);
+    machineLeftArmGroup.rotation.set(0.2, 0, -2.55);
+    machineGroup.add(machineLeftArmGroup);
+
+    scene.add(machineGroup);
+
+    // 外野フェンス（半径 95m）
+    const fenceRadius = 95;
+    const fenceHeight = 4.2;
+    const fenceGeo = new THREE.CylinderGeometry(fenceRadius, fenceRadius, fenceHeight, 64, 1, true, Math.PI * 0.72, Math.PI * 0.56);
+    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x1d4ed8, side: THREE.DoubleSide, roughness: 0.6 });
+    const fence = new THREE.Mesh(fenceGeo, fenceMat);
+    fence.position.set(0, fenceHeight / 2, 0);
+    scene.add(fence);
+
+    // フェンス上部の黄色いラバーライン
+    const topTrimGeo = new THREE.CylinderGeometry(fenceRadius - 0.05, fenceRadius - 0.05, 0.35, 64, 1, true, Math.PI * 0.72, Math.PI * 0.56);
+    const topTrimMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide });
+    const topTrim = new THREE.Mesh(topTrimGeo, topTrimMat);
+    topTrim.position.set(0, fenceHeight + 0.15, 0);
+    scene.add(topTrim);
+
+    // バックスクリーン＆ホームランボード（的）
+    const bsGroup = new THREE.Group();
+    bsGroup.position.set(0, 0, -96);
+
+    const screenMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(26, 13, 1.5),
+        new THREE.MeshStandardMaterial({ color: 0x064e3b, roughness: 0.8 })
+    );
+    screenMesh.position.set(0, 6.5, 0);
+    bsGroup.add(screenMesh);
+
+    // ホームランボード（的）
+    const boardCanvas = document.createElement('canvas');
+    boardCanvas.width = 512;
+    boardCanvas.height = 256;
+    const bCtx = boardCanvas.getContext('2d');
+    bCtx.fillStyle = '#dc2626';
+    bCtx.fillRect(0, 0, 512, 256);
+    bCtx.strokeStyle = '#fef08a';
+    bCtx.lineWidth = 18;
+    bCtx.strokeRect(12, 12, 488, 232);
+    bCtx.fillStyle = '#fef08a';
+    bCtx.font = '900 58px sans-serif';
+    bCtx.textAlign = 'center';
+    bCtx.textBaseline = 'middle';
+    bCtx.fillText('ホームランボード', 256, 100);
+    bCtx.fillStyle = '#ffffff';
+    bCtx.font = 'bold 42px sans-serif';
+    bCtx.fillText('直撃 +4000pts!', 256, 185);
+
+    const boardTex = new THREE.CanvasTexture(boardCanvas);
+    hrBoardMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(11, 5.5, 0.6),
+        new THREE.MeshBasicMaterial({ map: boardTex })
+    );
+    hrBoardMesh.position.set(0, 9.2, 0.9);
+    bsGroup.add(hrBoardMesh);
+
+    hrBoardGlow = new THREE.Mesh(
+        new THREE.BoxGeometry(11.8, 6.3, 0.4),
+        new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.45 })
+    );
+    hrBoardGlow.position.set(0, 9.2, 0.85);
+    bsGroup.add(hrBoardGlow);
+
+    scene.add(bsGroup);
+}
+
+// --- ガキ大将バッターの3Dキャラクター（大頭・ずんぐり体型・紺×白の大きな靴） ---
+// 構えでバットを肩の後ろへ寝かせる量（スイング開始直後に消えるので当たり判定には影響しない）
+const GIAN_STANCE_BAT_TILT = 0.23;
+const GIAN_STANCE_BAT_ROLL = 0.24;
+// 野球のヘルメットをかぶる（true の間はツンツン髪の王冠を省き、前髪と後ろ髪だけ見せる）
+const GIAN_HELMET = true;
+let gianFace = null;          // 表情パーツ参照
+let gianArms = [];            // 腕（肩→拳を毎フレームつなぎ直す）
+let gianSwingUnit = null;
+let gianCelebrateTimer = 0;   // ホームラン時のガッツポーズ跳ね
+let gianExpressionTimer = 0;
+
+function buildGian() {
+    gianGroup = new THREE.Group();
+    gianGroup.position.set(-0.96, 0, 0.08);
+    gianGroup.rotation.y = Math.PI * 0.44;
+
+    // --- マテリアル（設定図の配色） ---
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf6c39a, roughness: 0.55 });
+    const skinDarkMat = new THREE.MeshStandardMaterial({ color: 0xe9a57d, roughness: 0.6 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e2b5e, roughness: 0.7 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1f, roughness: 0.75 });
+    const shoeNavyMat = new THREE.MeshStandardMaterial({ color: 0x1f2f6b, roughness: 0.4 });
+    const shoeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.45 });
+    const sleeveMat = new THREE.MeshStandardMaterial({ color: 0xff8a1c, roughness: 0.6 });
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0x2a1a12, roughness: 0.6 });
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0x141414, roughness: 0.25 });
+    const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const mouthInMat = new THREE.MeshStandardMaterial({ color: 0x7a1f22, roughness: 0.6 });
+    const tongueMat = new THREE.MeshStandardMaterial({ color: 0xe8606a, roughness: 0.5 });
+    const UP = new THREE.Vector3(0, 1, 0);
+
+    // 2点間をつなぐ円柱（太さ一定の手足用）
+    function limbBetween(a, b, r0, r1, mat) {
+        const len = a.distanceTo(b);
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, len, 20), mat);
+        m.position.copy(a).add(b).multiplyScalar(0.5);
+        m.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize());
+        m.castShadow = true;
+        return m;
+    }
+
+    // ===== 1. 脚（短く太い紺のズボン）と大きな靴（つま先＝紺、かかと＝白） =====
+    function createLeg(sideSign) {
+        const g = new THREE.Group();
+        const hip = new THREE.Vector3(sideSign * 0.2, 0.62, 0);
+        const ankle = new THREE.Vector3(sideSign * 0.3, 0.17, 0.0);
+        g.add(limbBetween(hip, ankle, 0.17, 0.155, pantsMat));
+        const knee = new THREE.Mesh(new THREE.SphereGeometry(0.16, 18, 16), pantsMat);
+        knee.position.copy(ankle);
+        g.add(knee);
+
+        const shoe = new THREE.Group();
+        shoe.position.set(sideSign * 0.32, 0, 0.02);
+        shoe.rotation.y = sideSign * 0.28; // つま先をやや外へ
+        const heel = new THREE.Mesh(new THREE.SphereGeometry(0.19, 22, 18), shoeWhiteMat);
+        heel.scale.set(1.0, 0.78, 1.0);
+        heel.position.set(0, 0.13, -0.08);
+        heel.castShadow = true;
+        shoe.add(heel);
+        const toe = new THREE.Mesh(new THREE.SphereGeometry(0.24, 26, 20), shoeNavyMat);
+        toe.scale.set(0.95, 0.6, 1.2);
+        toe.position.set(0, 0.13, 0.13);
+        toe.castShadow = true;
+        shoe.add(toe);
+        const sole = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.04, 24), shoeWhiteMat);
+        sole.scale.set(1.0, 1, 1.55);
+        sole.position.set(0, 0.025, 0.05);
+        shoe.add(sole);
+        g.add(shoe);
+        return g;
+    }
+    gianGroup.add(createLeg(-1));
+    gianGroup.add(createLeg(1));
+
+    const hips = new THREE.Mesh(new THREE.SphereGeometry(0.42, 28, 22), pantsMat);
+    hips.scale.set(1.04, 0.55, 0.92);
+    hips.position.set(0, 0.66, 0);
+    hips.castShadow = true;
+    gianGroup.add(hips);
+
+    // ===== 2. 胴体（オレンジのTシャツ＋太い黒ギザギザ帯、樽型） =====
+    const shirtCanvas = document.createElement('canvas');
+    shirtCanvas.width = 1024;
+    shirtCanvas.height = 256;
+    const sCtx = shirtCanvas.getContext('2d');
+    sCtx.fillStyle = '#ff8a1c';
+    sCtx.fillRect(0, 0, 1024, 256);
+    sCtx.fillStyle = '#18181b';
+    sCtx.beginPath();
+    const teeth = 14;
+    const tStep = 1024 / teeth;
+    sCtx.moveTo(0, 150);
+    for (let i = 0; i <= teeth; i++) sCtx.lineTo(i * tStep, i % 2 === 0 ? 128 : 168);
+    for (let i = teeth; i >= 0; i--) sCtx.lineTo(i * tStep, i % 2 === 0 ? 168 : 208);
+    sCtx.closePath();
+    sCtx.fill();
+    const shirtTex = new THREE.CanvasTexture(shirtCanvas);
+    shirtTex.wrapS = THREE.RepeatWrapping;
+    shirtTex.offset.x = 0.25 - 1 / teeth; // ギザギザの山が正面中央に来るように
+    const shirtMat = new THREE.MeshStandardMaterial({ map: shirtTex, roughness: 0.6 });
+
+    const torsoProfile = [
+        new THREE.Vector2(0.0, 0.56),
+        new THREE.Vector2(0.38, 0.57),
+        new THREE.Vector2(0.44, 0.66),
+        new THREE.Vector2(0.46, 0.8),
+        new THREE.Vector2(0.455, 0.96),
+        new THREE.Vector2(0.43, 1.1),
+        new THREE.Vector2(0.38, 1.22),
+        new THREE.Vector2(0.28, 1.31),
+        new THREE.Vector2(0.15, 1.35),
+        new THREE.Vector2(0.0, 1.36)
+    ];
+    const torso = new THREE.Mesh(new THREE.LatheGeometry(torsoProfile, 40), shirtMat);
+    torso.scale.set(1.0, 1.0, 0.9);
+    torso.castShadow = true;
+    gianGroup.add(torso);
+
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.03, 10, 24), sleeveMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 1.35, 0);
+    gianGroup.add(collar);
+
+    // ===== 3. 頭（大きな下ぶくれ丸顔・大きな耳・ツンツン髪） =====
+    const headGroup = new THREE.Group();
+    gianHeadGroup = headGroup;
+    headGroup.position.set(0, 1.83, 0.02);
+    headGroup.scale.set(1.4, 1.4, 1.4);
+
+    const headCurve = new THREE.SplineCurve([
+        new THREE.Vector2(0.0, 0.325),
+        new THREE.Vector2(0.17, 0.295),
+        new THREE.Vector2(0.28, 0.19),
+        new THREE.Vector2(0.325, 0.05),
+        new THREE.Vector2(0.34, -0.08),
+        new THREE.Vector2(0.322, -0.19),
+        new THREE.Vector2(0.26, -0.285),
+        new THREE.Vector2(0.14, -0.335),
+        new THREE.Vector2(0.0, -0.345)
+    ]);
+    const headProfile = headCurve.getPoints(56).map(v => new THREE.Vector2(Math.max(0, v.x), v.y)).reverse();
+    const head = new THREE.Mesh(new THREE.LatheGeometry(headProfile, 56), skinMat);
+    head.scale.set(1.06, 1.0, 1.0);
+    head.castShadow = true;
+    headGroup.add(head);
+
+    // 顔表面の位置（高さ y で横幅をプロファイルから補間）
+    function headRadiusAt(y) {
+        for (let i = 0; i < headProfile.length - 1; i++) {
+            const a = headProfile[i], b = headProfile[i + 1];
+            if ((y - a.y) * (y - b.y) <= 0) {
+                const t = (y - a.y) / ((b.y - a.y) || 1);
+                return a.x + (b.x - a.x) * t;
+            }
+        }
+        return 0.3;
+    }
+    function facePoint(az, y, lift) {
+        const r = headRadiusAt(y) + (lift || 0);
+        return new THREE.Vector3(r * 1.06 * Math.sin(az), y, r * Math.cos(az));
+    }
+
+    // 大きな耳
+    function createEar(sideSign) {
+        const earG = new THREE.Group();
+        const outer = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 18), skinMat);
+        outer.scale.set(0.5, 1.05, 0.85);
+        outer.castShadow = true;
+        earG.add(outer);
+        const inner = new THREE.Mesh(new THREE.SphereGeometry(0.065, 16, 14), skinDarkMat);
+        inner.scale.set(0.4, 0.95, 0.7);
+        inner.position.set(sideSign * 0.035, -0.005, 0.012);
+        earG.add(inner);
+        earG.position.set(sideSign * 0.355, -0.03, -0.01);
+        earG.rotation.y = -sideSign * 0.3;
+        return earG;
+    }
+    headGroup.add(createEar(-1));
+    headGroup.add(createEar(1));
+
+    // 髪：後ろへ傾けたキャップで頭頂〜後頭部（えり足）まで覆う
+    const HAIR_THETA = Math.PI * 0.47;
+    const HAIR_TILT = -0.62;
+    const HAIR_R = 0.385;
+    const hairScale = new THREE.Vector3(1.04, 0.92, 1.02);
+    const hairCap = new THREE.Mesh(new THREE.SphereGeometry(HAIR_R, 44, 26, 0, Math.PI * 2, 0, HAIR_THETA), hairMat);
+    hairCap.scale.copy(hairScale);
+    hairCap.rotation.x = HAIR_TILT;
+    hairCap.castShadow = true;
+    headGroup.add(hairCap);
+    const tiltM = new THREE.Matrix4().makeRotationX(HAIR_TILT);
+    function capPoint(phi, theta, rr) {
+        const r = rr || HAIR_R;
+        return new THREE.Vector3(
+            -r * Math.cos(phi) * Math.sin(theta),
+            r * Math.cos(theta),
+            r * Math.sin(phi) * Math.sin(theta)
+        ).multiply(hairScale).applyMatrix4(tiltM);
+    }
+    // 生え際のギザギザ前髪（額〜こめかみ）
+    const fringeGeo = new THREE.ConeGeometry(0.055, 0.17, 4);
+    for (let k = 0; k < 40; k++) {
+        const phi = (k / 40) * Math.PI * 2;
+        const p0 = capPoint(phi, HAIR_THETA - 0.04);
+        if (p0.z < -0.05) continue; // 後頭部の裾はまっすぐ
+        if (GIAN_HELMET && p0.z < 0.2) continue; // ヘルメット時はつばの下の前髪だけ
+        const p1 = capPoint(phi, HAIR_THETA + 0.12);
+        const dir = p1.clone().sub(p0).normalize();
+        const tooth = new THREE.Mesh(fringeGeo, hairMat);
+        tooth.position.copy(p0).add(dir.clone().multiplyScalar(0.06));
+        tooth.quaternion.setFromUnitVectors(UP, dir);
+        headGroup.add(tooth);
+    }
+    // 後頭部〜えり足を覆う髪（頭の形に沿ったシェル）
+    const backProfile = headProfile
+        .filter(v => v.y <= 0.24 && v.y >= -0.26)
+        .map(v => new THREE.Vector2(v.x * 1.075 + 0.004, v.y));
+    const backHair = new THREE.Mesh(new THREE.LatheGeometry(backProfile, 40, Math.PI - 1.35, 2.7), hairMat);
+    backHair.scale.set(1.06, 1.0, 1.0);
+    backHair.castShadow = true;
+    headGroup.add(backHair);
+
+    // 頭のまわりを王冠のように囲む三角のツンツン毛束
+    const spikeGeo = new THREE.ConeGeometry(0.09, 0.17, 4);
+    const spikeRings = [
+        { theta: 0.0, n: 1, off: 0 },
+        { theta: 0.45, n: 6, off: 0.5 },
+        { theta: 0.85, n: 11, off: 0 }
+    ];
+    if (!GIAN_HELMET) spikeRings.forEach(({ theta, n, off }) => {
+        for (let k = 0; k < n; k++) {
+            const phi = ((k + off) / n) * Math.PI * 2;
+            // 王冠は傾けずに水平に並べる（後ろへ寝ないように）
+            const base = new THREE.Vector3(
+                -(HAIR_R - 0.015) * Math.cos(phi) * Math.sin(theta),
+                (HAIR_R - 0.015) * Math.cos(theta),
+                (HAIR_R - 0.015) * Math.sin(phi) * Math.sin(theta)
+            ).multiply(hairScale);
+            const nrm = base.clone().normalize();
+            if (nrm.z > 0.75) continue; // 額の正面には生やさない
+            const spike = new THREE.Mesh(spikeGeo, hairMat);
+            spike.position.copy(base).add(nrm.clone().multiplyScalar(0.065));
+            spike.quaternion.setFromUnitVectors(UP, nrm.clone().add(new THREE.Vector3(0, 0.6, 0)).normalize());
+            spike.castShadow = true;
+            headGroup.add(spike);
+        }
+    });
+
+    // --- 顔のパーツ（表情切り替え対応） ---
+    const face = { eyesOpen: [], eyesClosed: [], brows: [] };
+    function createEyeOpen(sideSign) {
+        const g = new THREE.Group();
+        const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 18, 16), eyeMat);
+        eye.scale.set(0.62, 1.0, 0.4);
+        g.add(eye);
+        const shine = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), shineMat);
+        shine.position.set(-sideSign * 0.008 + 0.006, 0.02, 0.016);
+        g.add(shine);
+        const az = sideSign * 0.27;
+        g.position.copy(facePoint(az, 0.03, 0.0));
+        g.rotation.set(-0.08, az, 0);
+        return g;
+    }
+    function createEyeClosed(sideSign) {
+        // 「> <」の形（先端が鼻側を向く）
+        const g = new THREE.Group();
+        const barGeo = new THREE.CylinderGeometry(0.011, 0.011, 0.075, 8);
+        [1, -1].forEach(s => {
+            const bar = new THREE.Mesh(barGeo, eyeMat);
+            bar.rotation.z = Math.PI / 2 + s * sideSign * 0.5;
+            bar.position.set(sideSign * 0.03, s * 0.017, 0);
+            g.add(bar);
+        });
+        const az = sideSign * 0.27;
+        g.position.copy(facePoint(az, 0.03, 0.006));
+        g.rotation.set(-0.08, az, 0);
+        g.visible = false;
+        return g;
+    }
+    function createBrow(sideSign) {
+        const brow = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.03, 0.12, 12), hairMat);
+        const az = sideSign * 0.3;
+        brow.position.copy(facePoint(az, 0.105, 0.014));
+        brow.rotation.set(-0.15, az, 0);
+        brow.rotateZ(Math.PI / 2 + sideSign * 0.55); // 内側が下がる怒り眉
+        brow.scale.set(1, 1, 0.6);
+        return brow;
+    }
+    [-1, 1].forEach(s => {
+        const eo = createEyeOpen(s); face.eyesOpen.push(eo); headGroup.add(eo);
+        const ec = createEyeClosed(s); face.eyesClosed.push(ec); headGroup.add(ec);
+        const br = createBrow(s); face.brows.push(br); headGroup.add(br);
+    });
+
+    // 丸い鼻
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.064, 22, 18), skinDarkMat);
+    nose.scale.set(1.05, 0.92, 1.0);
+    nose.position.copy(facePoint(0, -0.055, 0.03));
+    nose.castShadow = true;
+    headGroup.add(nose);
+
+    // への字口
+    const mouthFrown = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.011, 8, 24, Math.PI * 0.56), lineMat);
+    mouthFrown.position.copy(facePoint(0, -0.205, -0.002));
+    mouthFrown.rotation.set(0.57, 0, Math.PI * 0.22); // 下向きの顔面の傾きに合わせて貼り付ける
+    mouthFrown.scale.set(1, 1, 0.35);                  // 厚みをつぶして横から飛び出さないように
+    headGroup.add(mouthFrown);
+    face.mouthFrown = mouthFrown;
+
+    // 大きく開けた口（叫び・笑顔）
+    const mouthOpen = new THREE.Group();
+    const mIn = new THREE.Mesh(new THREE.SphereGeometry(0.07, 22, 16, 0, Math.PI * 2, Math.PI * 0.22, Math.PI * 0.78), mouthInMat);
+    mIn.scale.set(1.15, 0.82, 0.35);
+    mouthOpen.add(mIn);
+    const tongue = new THREE.Mesh(new THREE.SphereGeometry(0.045, 16, 12), tongueMat);
+    tongue.scale.set(1.2, 0.5, 0.3);
+    tongue.position.set(0, -0.03, 0.01);
+    mouthOpen.add(tongue);
+    mouthOpen.position.copy(facePoint(0, -0.2, 0.004));
+    mouthOpen.rotation.x = 0.57;
+    mouthOpen.visible = false;
+    headGroup.add(mouthOpen);
+    face.mouthOpen = mouthOpen;
+    gianFace = face;
+
+    // --- 野球のバッティングヘルメット（つや有りの赤・前のつば・投手側の耳当て） ---
+    if (GIAN_HELMET) {
+        const helmetMat = new THREE.MeshStandardMaterial({ color: 0xd61f2c, roughness: 0.18, metalness: 0.15 }); // つや有りの赤
+        const helmetInMat = new THREE.MeshStandardMaterial({ color: 0x5c0c12, roughness: 0.6, side: THREE.BackSide }); // 内側は濃い赤
+        const helmet = new THREE.Group();
+        const HELMET_SCALE = new THREE.Vector3(1.04, 0.95, 1.06);
+
+        const shellGeo = new THREE.SphereGeometry(0.415, 48, 28, 0, Math.PI * 2, 0, Math.PI * 0.54);
+        const shell = new THREE.Mesh(shellGeo, helmetMat);
+        shell.castShadow = true;
+        const shellIn = new THREE.Mesh(shellGeo, helmetInMat);
+        shellIn.scale.setScalar(0.985);
+        const shellG = new THREE.Group();
+        shellG.add(shell, shellIn);
+        shellG.scale.copy(HELMET_SCALE);
+        shellG.rotation.x = -0.55; // 後ろを深く、前を浅く
+        helmet.add(shellG);
+
+        // ふちの丸み（縁取り）
+        const rim = new THREE.Mesh(new THREE.TorusGeometry(0.415 * Math.sin(Math.PI * 0.54), 0.014, 8, 64), helmetMat);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.y = 0.415 * Math.cos(Math.PI * 0.54);
+        shellG.add(rim);
+
+        // 前のつば（ヘルメット正面から少し下向きに張り出す）
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.53, 0.53, 0.035, 40, 1, false, -0.95, 1.9), helmetMat);
+        brim.scale.set(1.0, 1, 1.08);
+        brim.position.set(0, 0.165, -0.03);
+        brim.rotation.x = 0.06;
+        brim.castShadow = true;
+        helmet.add(brim);
+
+        // 投手側の耳当て（右打者は左耳＝+X側。左打者は体ごと反転するので自動で逆側になる）
+        const flap = new THREE.Mesh(
+            new THREE.SphereGeometry(0.425, 24, 12, Math.PI - 0.62, 1.24, Math.PI * 0.46, Math.PI * 0.27),
+            helmetMat
+        );
+        flap.scale.copy(HELMET_SCALE);
+        flap.castShadow = true;
+        helmet.add(flap);
+        const flapIn = new THREE.Mesh(flap.geometry, helmetInMat);
+        flapIn.scale.copy(HELMET_SCALE).multiplyScalar(0.985);
+        helmet.add(flapIn);
+
+
+        helmet.position.set(0, 0.015, 0);
+        headGroup.add(helmet);
+    }
+
+    headGroup.rotation.y = 0.1;
+    gianGroup.add(headGroup);
+
+    // ===== 4. 腕・拳・バット（拳はバットに付き、腕は肩から拳へ毎フレームつなぐ） =====
+    batPivot = new THREE.Group();
+    batPivot.position.set(0, 1.06, 0.06);
+    const swingUnit = new THREE.Group();
+    gianSwingUnit = swingUnit;
+
+    const gripPos = new THREE.Vector3(-0.04, 0.02, 0.5);
+    const batGroup = new THREE.Group();
+    batGroup.position.copy(gripPos);
+
+    // バット（設定図のオリーブブラウン）
+    const batCanvas = document.createElement('canvas');
+    batCanvas.width = 128;
+    batCanvas.height = 128;
+    const bCtx = batCanvas.getContext('2d');
+    const bGrad = bCtx.createLinearGradient(0, 0, 128, 0);
+    bGrad.addColorStop(0, '#6e6118');
+    bGrad.addColorStop(0.5, '#93822b');
+    bGrad.addColorStop(1, '#5e5214');
+    bCtx.fillStyle = bGrad;
+    bCtx.fillRect(0, 0, 128, 128);
+    const batMat = new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(batCanvas), roughness: 0.4 });
+    const knobMat = new THREE.MeshStandardMaterial({ color: 0x4a3a12, roughness: 0.5 });
+    const knob = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.048, 0.04, 20), knobMat);
+    knob.position.y = -0.02;
+    batGroup.add(knob);
+    const batProfile = [
+        new THREE.Vector2(0.0, -0.0),
+        new THREE.Vector2(0.03, 0.0),
+        new THREE.Vector2(0.03, 0.26),
+        new THREE.Vector2(0.042, 0.4),
+        new THREE.Vector2(0.066, 0.56),
+        new THREE.Vector2(0.08, 0.72),
+        new THREE.Vector2(0.084, 0.9),
+        new THREE.Vector2(0.076, 0.98),
+        new THREE.Vector2(0.05, 1.025),
+        new THREE.Vector2(0.0, 1.035)
+    ];
+    const batBody = new THREE.Mesh(new THREE.LatheGeometry(batProfile, 28), batMat);
+    batBody.castShadow = true;
+    batGroup.add(batBody);
+
+    // 拳（下＝前の手、上＝後ろの手）。バットと一緒に動く
+    const fistGeo = new THREE.SphereGeometry(0.105, 20, 18);
+    const fistLow = new THREE.Mesh(fistGeo, skinMat);
+    fistLow.scale.set(1.05, 0.9, 1.05);
+    fistLow.position.set(0, 0.06, 0);
+    fistLow.castShadow = true;
+    batGroup.add(fistLow);
+    const fistHigh = new THREE.Mesh(fistGeo, skinMat);
+    fistHigh.scale.set(1.05, 0.9, 1.05);
+    fistHigh.position.set(0, 0.2, 0);
+    fistHigh.castShadow = true;
+    batGroup.add(fistHigh);
+
+    batGroup.rotation.set(-0.22 - GIAN_STANCE_BAT_TILT, 0, 0.38 + GIAN_STANCE_BAT_ROLL);
+    batGroup.name = 'batMesh';
+    swingUnit.add(batGroup);
+
+    // 腕：肩（胴体側）→ ひじ → 拳。半袖の袖も肩に付ける
+    function createArm(sideSign, fist) {
+        const unitCyl = new THREE.CylinderGeometry(1, 0.88, 1, 18);
+        const upper = new THREE.Mesh(unitCyl, skinMat);
+        const fore = new THREE.Mesh(unitCyl, skinMat);
+        const elbow = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 14), skinMat);
+        const sleeve = new THREE.Mesh(new THREE.SphereGeometry(0.165, 20, 16), sleeveMat);
+        const sleeveTube = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 1, 18, 1, true), sleeveMat);
+        [upper, fore, elbow, sleeve, sleeveTube].forEach(m => { m.castShadow = true; gianGroup.add(m); });
+        return {
+            sideSign, fist, upper, fore, elbow, sleeve, sleeveTube,
+            shoulder: new THREE.Vector3(sideSign * 0.4, 1.22, 0.02)
+        };
+    }
+    // 右打者：後ろの手（右手・-X側の肩）が上、前の手（左手・+X側の肩）が下
+    gianArms = [createArm(-1, fistHigh), createArm(1, fistLow)];
+
+    batPivot.add(swingUnit);
+    batPivot.rotation.y = -0.52;
+    gianGroup.add(batPivot);
+
+    gianGroup.scale.set(0.84, 0.84, 0.84);
+    scene.add(gianGroup);
+    applyBatterSide();
+    applyPitcherHand();
+    updateGianArms();
+}
+
+// 肩から拳までの腕を、現在のバット位置に合わせてつなぎ直す
+const _armTmp = { f: new THREE.Vector3(), e: new THREE.Vector3(), m: new THREE.Vector3(), d: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0) };
+function placeLimb(mesh, a, b, r) {
+    const d = _armTmp.d.copy(b).sub(a);
+    const len = d.length();
+    mesh.position.copy(a).add(b).multiplyScalar(0.5);
+    mesh.scale.set(r, len, r);
+    mesh.quaternion.setFromUnitVectors(_armTmp.up, d.normalize());
+}
+function updateGianArms() {
+    if (!gianSwingUnit || !gianArms.length) return;
+    gianGroup.updateMatrixWorld(true);
+    gianArms.forEach(arm => {
+        const f = arm.fist.getWorldPosition(_armTmp.f);
+        gianGroup.worldToLocal(f);
+        const s = arm.shoulder;
+        // ひじ：肩と拳の中点から下・外側・前へ張り出す
+        const e = _armTmp.e.copy(s).add(f).multiplyScalar(0.5);
+        e.y -= 0.1;
+        e.x += arm.sideSign * 0.1;
+        e.z += 0.08;
+        placeLimb(arm.upper, s, e, 0.1);
+        placeLimb(arm.fore, e, f, 0.095);
+        arm.elbow.position.copy(e);
+        arm.elbow.scale.setScalar(0.098);
+        arm.sleeve.position.copy(s);
+        // 袖は肩からひじ方向へ少しだけ伸ばす
+        const sd = _armTmp.m.copy(e).sub(s).normalize();
+        arm.sleeveTube.position.copy(s).add(sd.clone().multiplyScalar(0.06));
+        arm.sleeveTube.scale.set(1, 0.14, 1);
+        arm.sleeveTube.quaternion.setFromUnitVectors(_armTmp.up, sd);
+    });
+}
+
+// 表情：normal（への字）/ shout（叫び）/ whiff（><＋口開け）/ happy（><＋大笑い）
+function setGianExpression(type, holdSec) {
+    if (!gianFace) return;
+    const closed = type === 'whiff' || type === 'happy';
+    const open = type !== 'normal';
+    gianFace.eyesOpen.forEach(m => { m.visible = !closed; });
+    gianFace.eyesClosed.forEach(m => { m.visible = closed; });
+    gianFace.mouthFrown.visible = !open;
+    gianFace.mouthOpen.visible = open;
+    const s = type === 'happy' ? 1.35 : type === 'shout' ? 1.0 : 0.85;
+    gianFace.mouthOpen.scale.set(s, s, 1);
+    gianExpressionTimer = holdSec || 0;
+}
+
+function updateGianExtras(dt) {
+    if (gianExpressionTimer > 0) {
+        gianExpressionTimer -= dt;
+        if (gianExpressionTimer <= 0) setGianExpression('normal');
+    }
+    if (gianCelebrateTimer > 0) {
+        gianCelebrateTimer = Math.max(0, gianCelebrateTimer - dt);
+        // ホームラン：ぴょんぴょん跳ねて喜ぶ
+        gianGroup.position.y = Math.abs(Math.sin((1.6 - gianCelebrateTimer) * 7.5)) * 0.16 * Math.min(1, gianCelebrateTimer * 2);
+    }
+    updateGianArms();
+}
+
+function applyPitcherHand() {
+    const isRight = pitcherHand === 'right';
+    // キャッチャー視点: 右投手のリリースポイントは左側(-0.62)、左投手は右側(+0.62)
+    const releaseX = isRight ? -0.62 : 0.62;
+    pitchStartPos.set(releaseX, 1.92, -18.1);
+    if (machineArmGroup && machineLeftArmGroup) {
+        // 投球腕と控え腕の左右位置・構え角度を切り替え
+        machineArmGroup.position.x = isRight ? -0.44 : 0.44;
+        machineArmGroup.rotation.set(0.15, 0, isRight ? 0.22 : -0.22);
+
+        machineLeftArmGroup.position.x = isRight ? 0.44 : -0.44;
+        machineLeftArmGroup.rotation.set(0.2, 0, isRight ? -2.55 : 2.55);
+    }
+    if (heldBallMesh) {
+        heldBallMesh.visible = true;
+    }
+    const rBtn = document.getElementById('pitcher-right-btn');
+    const lBtn = document.getElementById('pitcher-left-btn');
+    const mSel = document.getElementById('modal-pitcher-hand');
+    if (rBtn && lBtn) {
+        rBtn.className = isRight
+            ? 'py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white'
+            : 'py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300';
+        lBtn.className = !isRight
+            ? 'py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white'
+            : 'py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300';
+    }
+    if (mSel) mSel.value = pitcherHand;
+}
+
+function applyBatterSide() {
+    const isRight = batterSide === 'right';
+    const bodyScale = 0.84;
+    if (gianGroup) {
+        // 右打ち: 左側(x=-0.96)に立ちベースからゆとりを持って構える。左打ち: 右側(x=+0.96)
+        gianGroup.position.set(isRight ? -0.96 : 0.96, 0, 0.08);
+        gianGroup.rotation.y = isRight ? Math.PI * 0.44 : -Math.PI * 0.44;
+        gianGroup.scale.set(isRight ? bodyScale : -bodyScale, bodyScale, bodyScale);
+    }
+    if (gianHeadGroup) {
+        // 顔はピッチャー方向へしっかり向ける
+        gianHeadGroup.rotation.y = 0.1;
+    }
+    const rBtn = document.getElementById('batter-right-btn');
+    const lBtn = document.getElementById('batter-left-btn');
+    const mSel = document.getElementById('modal-batter-side');
+    if (rBtn && lBtn) {
+        rBtn.className = isRight
+            ? 'py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white'
+            : 'py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300';
+        lBtn.className = !isRight
+            ? 'py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white'
+            : 'py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300';
+    }
+    if (mSel) mSel.value = batterSide;
+}
+
+function applyBreakPointSetting() {
+    const onBtn = document.getElementById('breakpoint-on-btn');
+    const offBtn = document.getElementById('breakpoint-off-btn');
+    const mSel = document.getElementById('modal-breakpoint');
+    const activeCls = 'py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white';
+    const idleCls = 'py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300';
+    if (onBtn && offBtn) {
+        onBtn.className = breakPointEnabled ? activeCls : idleCls;
+        offBtn.className = !breakPointEnabled ? activeCls : idleCls;
+    }
+    if (mSel) mSel.value = breakPointEnabled ? 'on' : 'off';
+}
+
+function applyLockOnSetting() {
+    const onBtn = document.getElementById('lockon-on-btn');
+    const offBtn = document.getElementById('lockon-off-btn');
+    const mSel = document.getElementById('modal-lockon');
+    if (onBtn && offBtn) {
+        onBtn.className = lockOnEnabled
+            ? 'py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white'
+            : 'py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300';
+        offBtn.className = !lockOnEnabled
+            ? 'py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white'
+            : 'py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300';
+    }
+    if (mSel) mSel.value = lockOnEnabled ? 'on' : 'off';
+}
+
+// --- ストライクゾーン・ミートカーソル・軌道予測〇マーカー ---
+function buildStrikeZoneAndCursor() {
+    strikeZoneGroup = new THREE.Group();
+    strikeZoneGroup.position.set(0, 0.92, 0);
+
+    const szW = 0.52;
+    const szH = 0.62;
+    const borderGeo = new THREE.EdgesGeometry(new THREE.PlaneGeometry(szW, szH));
+    const borderMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 });
+    const border = new THREE.LineSegments(borderGeo, borderMat);
+    strikeZoneGroup.add(border);
+
+    scene.add(strikeZoneGroup);
+
+    // パワプロ風ミートカーソル
+    cursorGroup = new THREE.Group();
+    cursorGroup.position.set(0, 0.92, 0.05);
+
+    const outerRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.11, 0.14, 32),
+        new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+    );
+    cursorGroup.add(outerRing);
+
+    const coreDot = new THREE.Mesh(
+        new THREE.CircleGeometry(0.038, 24),
+        new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+    );
+    coreDot.position.z = 0.002;
+    cursorGroup.add(coreDot);
+    cursorOuterRing = outerRing;
+    cursorCoreDot = coreDot;
+
+    scene.add(cursorGroup);
+    applySwingMode();
+
+    // 投球到達予測マーカー（〇）：最初はストレート軌道位置に表示し、変化球軌道に沿って動く
+    pitchMarkerMesh = new THREE.Group();
+    pitchMarkerMesh.position.set(0, 0.92, 0.02);
+
+    const markerRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.065, 0.095, 32),
+        new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.0, side: THREE.DoubleSide })
+    );
+    markerRing.name = 'ring';
+    pitchMarkerMesh.add(markerRing);
+
+    const markerCenter = new THREE.Mesh(
+        new THREE.CircleGeometry(0.032, 24),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.0, side: THREE.DoubleSide })
+    );
+    markerCenter.name = 'center';
+    markerCenter.position.z = 0.002;
+    pitchMarkerMesh.add(markerCenter);
+
+    scene.add(pitchMarkerMesh);
+
+    // 変化球ミートポイント表示：ボールが最終的に来る位置を白い点線の〇で示す
+    finalPointMarker = new THREE.Group();
+    const makeDashedCircle = (r) => {
+        const pts = [];
+        for (let i = 0; i <= 64; i++) {
+            const a = (i / 64) * Math.PI * 2;
+            pts.push(new THREE.Vector3(Math.cos(a) * r, Math.sin(a) * r, 0));
+        }
+        const line = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints(pts),
+            new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.022, gapSize: 0.016, transparent: true, opacity: 0.95, depthTest: false })
+        );
+        line.computeLineDistances();
+        line.renderOrder = 10;
+        return line;
+    };
+    finalPointMarker.add(makeDashedCircle(0.085));
+    finalPointMarker.add(makeDashedCircle(0.088));
+    finalPointMarker.visible = false;
+    scene.add(finalPointMarker);
+}
+
+// --- ミート / 強振 の切り替え ---
+function applySwingMode() {
+    const P = SWING_MODES[swingMode];
+    if (cursorOuterRing && cursorCoreDot) {
+        cursorOuterRing.scale.setScalar(P.cursorScale);
+        cursorOuterRing.material.color.setHex(P.ringColor);
+        cursorCoreDot.material.color.setHex(P.dotColor);
+        cursorCoreDot.scale.setScalar(swingMode === 'power' ? 1.15 : 1.0);
+    }
+    const btn = document.getElementById('swing-mode-btn');
+    if (btn) {
+        const isPower = swingMode === 'power';
+        btn.innerHTML = isPower ? '💥 強振' : '🎯 ミート';
+        btn.style.background = isPower
+            ? 'linear-gradient(180deg, #ef4444 0%, #991b1b 100%)'
+            : 'linear-gradient(180deg, #facc15 0%, #ca8a04 100%)';
+        btn.style.color = isPower ? '#ffffff' : '#422006';
+    }
+}
+
+function toggleSwingMode() {
+    if (isSwinging) return;
+    swingMode = swingMode === 'meet' ? 'power' : 'meet';
+    applySwingMode();
+}
+
+// --- 野球ボール＆影 ---
+function buildBall() {
+    const ballGeo = new THREE.SphereGeometry(0.042, 16, 16);
+    const ballMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
+    ballMesh = new THREE.Mesh(ballGeo, ballMat);
+    ballMesh.castShadow = true;
+    ballMesh.visible = false;
+    scene.add(ballMesh);
+
+    const shadowGeo = new THREE.CircleGeometry(0.06, 16);
+    const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 });
+    ballShadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+    ballShadowMesh.rotation.x = -Math.PI / 2;
+    ballShadowMesh.visible = false;
+    scene.add(ballShadowMesh);
+}
+
+// --- 燃える闘魂モード：炎エフェクト ---
+function makeGlowTexture() {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    const ctx = c.getContext('2d');
+    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,245,200,1)');
+    g.addColorStop(0.35, 'rgba(255,150,40,0.8)');
+    g.addColorStop(1, 'rgba(255,40,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(c);
+}
+
+function buildTokonEffects() {
+    const glowTex = makeGlowTexture();
+
+    // ガキ大将の背後で揺らめくオーラ
+    tokonAuraSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, color: 0xff7a1a, transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    tokonAuraSprite.scale.set(2.6, 3.4, 1);
+    tokonAuraSprite.visible = false;
+    scene.add(tokonAuraSprite);
+
+    // 体を照らすオレンジの炎ライト（常に置いておき、強さだけ切り替える）
+    tokonLight = new THREE.PointLight(0xff6a00, 0, 5, 2);
+    scene.add(tokonLight);
+
+    // 燃える打球のまわりの光
+    ballGlowSprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, color: 0xffaa33, transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    ballGlowSprite.scale.set(0.9, 0.9, 1);
+    ballGlowSprite.visible = false;
+    ballMesh.add(ballGlowSprite);
+
+    // 炎の粒（使い回し）
+    const fireGeo = new THREE.SphereGeometry(1, 8, 6);
+    for (let i = 0; i < 300; i++) {
+        const mesh = new THREE.Mesh(fireGeo, new THREE.MeshBasicMaterial({
+            color: 0xffaa00, transparent: true, opacity: 0,
+            blending: THREE.AdditiveBlending, depthWrite: false
+        }));
+        mesh.visible = false;
+        scene.add(mesh);
+        firePool.push({ mesh, vel: new THREE.Vector3(), life: 0, maxLife: 1, size: 1 });
+    }
+}
+
+function emitFire(x, y, z, o) {
+    const p = firePool[firePoolIdx];
+    firePoolIdx = (firePoolIdx + 1) % firePool.length;
+    const s = o.spread || 0;
+    const j = o.jitter || 0;
+    p.mesh.position.set(x + (Math.random() - 0.5) * s, y + (Math.random() - 0.5) * s, z + (Math.random() - 0.5) * s);
+    p.vel.set((Math.random() - 0.5) * j, (o.up || 0) + (Math.random() - 0.5) * j, (Math.random() - 0.5) * j);
+    p.maxLife = p.life = o.life * (0.7 + Math.random() * 0.6);
+    p.size = o.size * (0.7 + Math.random() * 0.6);
+    p.mesh.visible = true;
+}
+
+function updateFire(dt) {
+    for (let i = 0; i < firePool.length; i++) {
+        const p = firePool[i];
+        if (p.life <= 0) continue;
+        p.life -= dt;
+        if (p.life <= 0) { p.mesh.visible = false; continue; }
+        const k = p.life / p.maxLife; // 1 → 0
+        p.mesh.position.addScaledVector(p.vel, dt);
+        p.vel.multiplyScalar(Math.max(0, 1 - 1.2 * dt));
+        p.mesh.scale.setScalar(p.size * (0.3 + 0.7 * k));
+        // 黄色 → オレンジ → 赤へ
+        p.mesh.material.color.setHSL(0.015 + 0.13 * k, 1, 0.42 + 0.18 * k);
+        p.mesh.material.opacity = Math.min(1, k * 1.6) * 0.85;
+    }
+}
+
+function setBallFire(on) {
+    if (ballMesh) {
+        ballMesh.material.emissive.setHex(on ? 0xff5a00 : 0x000000);
+        ballMesh.material.emissiveIntensity = on ? 1.0 : 0;
+    }
+    if (ballGlowSprite) ballGlowSprite.visible = on;
+}
+
+// 「すべて燃える闘魂モード」の切り替え（途中からでも反映）
+function applyAllTokonSetting() {
+    const onBtn = document.getElementById('alltokon-on-btn');
+    const offBtn = document.getElementById('alltokon-off-btn');
+    const mSel = document.getElementById('modal-alltokon');
+    const activeCls = 'py-1.5 rounded-lg bg-orange-600 border-2 border-yellow-300 text-white';
+    const idleCls = 'py-1.5 rounded-lg bg-slate-800 border-2 border-slate-600 text-gray-300';
+    if (onBtn && offBtn) {
+        onBtn.className = allTokonEnabled ? activeCls : idleCls;
+        offBtn.className = !allTokonEnabled ? activeCls : idleCls;
+    }
+    if (mSel) mSel.value = allTokonEnabled ? 'on' : 'off';
+
+    // スタート/リザルト画面が出ている間は、開始時(resetGame)に反映する
+    const modalOpen = !document.getElementById('modal-overlay').classList.contains('hidden');
+    if (modalOpen || currentState === GAME_STATE.GAMEOVER) return;
+
+    const canChangeNow = currentState === GAME_STATE.IDLE || currentState === GAME_STATE.WINDUP || currentState === GAME_STATE.PITCHING;
+    if (allTokonEnabled && !tokonActive && canChangeNow) {
+        // 投球前・投球中ならこの球からすぐ闘魂モードに
+        setTokonMode(true);
+    } else if (!allTokonEnabled && tokonActive && currentState === GAME_STATE.IDLE) {
+        // 投球前にOFFにしたら、本来の闘魂の1球でなければすぐ解除
+        const currentPitchNo = 10 - ballsLeft + 1;
+        if (currentPitchNo !== tokonPitchNumber) setTokonMode(false);
+    }
+    // 打球の飛行中・結果表示中の切り替えは、次の投球前に反映される
+}
+
+function setTokonMode(on) {
+    tokonActive = on;
+    tokonTime = 0;
+    auraEmitAcc = 0;
+    if (tokonAuraSprite) tokonAuraSprite.visible = on;
+    if (tokonLight) tokonLight.intensity = on ? 2.2 : 0;
+    const vig = document.getElementById('tokon-vignette');
+    vig.classList.toggle('opacity-0', !on);
+    vig.classList.toggle('tokon-on', on);
+    document.getElementById('tokon-badge').classList.toggle('hidden', !on);
+    const banner = document.getElementById('tokon-banner');
+    if (on) {
+        // バナーを毎回ポップさせ直す
+        banner.classList.add('hidden');
+        void banner.offsetWidth;
+        banner.classList.remove('hidden');
+        setTimeout(() => banner.classList.add('hidden'), 1900);
+        playSound('tokon');
+        setGianExpression('shout', 1.8);
+        showGianSpeech('「うおおおっ！燃えてきたぜーっ！！この1球、ぶっ飛ばす！！」');
+    } else {
+        banner.classList.add('hidden');
+    }
+}
+
+function updateTokonEffects(dt, time) {
+    if (tokonActive) {
+        tokonTime += dt;
+        const gp = gianGroup.position;
+        tokonAuraSprite.position.set(gp.x, gp.y + 1.15, gp.z);
+        tokonAuraSprite.material.opacity = 0.42 + 0.14 * Math.sin(tokonTime * 14) + Math.random() * 0.08;
+        tokonLight.position.set(gp.x, gp.y + 1.3, gp.z + 0.6);
+        tokonLight.intensity = 1.9 + 0.6 * Math.sin(tokonTime * 19) + Math.random() * 0.3;
+
+        // 足元から立ちのぼる炎
+        auraEmitAcc += dt * 60;
+        while (auraEmitAcc >= 1) {
+            auraEmitAcc -= 1;
+            const a = Math.random() * Math.PI * 2;
+            const r = 0.4 + Math.random() * 0.25;
+            emitFire(gp.x + Math.cos(a) * r, gp.y + 0.05 + Math.random() * 0.5, gp.z + Math.sin(a) * r,
+                { spread: 0.05, jitter: 0.25, up: 1.7 + Math.random() * 0.9, life: 0.6, size: 0.11 });
+        }
+    }
+
+    // ホームランボード直撃時の発光
+    if (boardFlashTimer > 0 && hrBoardGlow) {
+        boardFlashTimer -= dt;
+        const k = Math.max(0, boardFlashTimer / 1.6);
+        hrBoardGlow.material.color.setHex(0xff7a1a);
+        hrBoardGlow.material.opacity = 0.45 + 0.55 * k * (0.5 + 0.5 * Math.sin(time * 0.04));
+        if (boardFlashTimer <= 0) {
+            hrBoardGlow.material.color.setHex(0xfef08a);
+            hrBoardGlow.material.opacity = 0.45;
+        }
+    }
+
+    updateFire(dt);
+}
+
+// 闘魂ショット：本来の特大弾道で飛び出し、途中で軌道を変えてホームランボードへ突き刺さる
+function startBoardHoming(poleSign) {
+    const h = boardHoming;
+    h.active = true;
+    h.t = 0;
+    h.bent = false;
+    h.pole = poleSign || 0;
+    h.p0.copy(ballPos);
+    const tx = (Math.random() - 0.5) * 4.0;
+    h.p3.set(tx, 9.2, -94.85);
+
+    if (h.pole) {
+        // ポール際パターン：ポールめがけて一直線に飛び出し、途中でググっと内側へ曲がってボードへ
+        const ang = THREE.MathUtils.degToRad(44 * h.pole);
+        h.p1.set(h.p0.x + Math.sin(ang) * 100, 40, h.p0.z - Math.cos(ang) * 100);
+        h.p2.set(h.pole * 30, 32, -86);
+        h.duration = 2.9;
+    } else {
+        // 1. 本来飛んでいくはずだった特大弾道の方向
+        const v = hitVel.clone();
+        if (v.y < 26) v.y = 26;
+        h.p1.copy(h.p0).addScaledVector(v, 1.1);
+        h.p1.y = Math.max(h.p1.y, 30);
+        // 2. ボードの手前上空から、ボード正面へ急降下して直撃
+        h.p2.set(h.p1.x * 0.35 + tx * 0.65, 30, -80);
+        h.duration = 2.4;
+    }
+
+    setBallFire(true);
+}
+
+function updateBoardHoming(dt) {
+    const h = boardHoming;
+    _homingPrev.copy(ballPos);
+    h.t = Math.min(1, h.t + dt / h.duration);
+    const t = h.t, mt = 1 - t;
+    const b0 = mt * mt * mt, b1 = 3 * mt * mt * t, b2 = 3 * mt * t * t, b3 = t * t * t;
+    ballPos.set(
+        b0 * h.p0.x + b1 * h.p1.x + b2 * h.p2.x + b3 * h.p3.x,
+        b0 * h.p0.y + b1 * h.p1.y + b2 * h.p2.y + b3 * h.p3.y,
+        b0 * h.p0.z + b1 * h.p1.z + b2 * h.p2.z + b3 * h.p3.z
+    );
+    ballMesh.position.copy(ballPos);
+    ballMesh.rotation.x += 30 * dt;
+    ballShadowMesh.position.set(ballPos.x, 0.03, ballPos.z);
+    maxHitDistance = Math.max(maxHitDistance, Math.hypot(ballPos.x, ballPos.z));
+
+    // 燃える打球の炎の尾（移動区間に沿って隙間なく出す）
+    const n = 7;
+    for (let i = 0; i < n; i++) {
+        const k = i / n;
+        emitFire(
+            THREE.MathUtils.lerp(_homingPrev.x, ballPos.x, k),
+            THREE.MathUtils.lerp(_homingPrev.y, ballPos.y, k),
+            THREE.MathUtils.lerp(_homingPrev.z, ballPos.z, k),
+            { spread: 0.15, jitter: 0.8, up: 0.8, life: 0.45, size: 0.34 }
+        );
+    }
+
+    // 軌道が曲がる瞬間に火花
+    if (!h.bent && t >= 0.5) {
+        h.bent = true;
+        playSound('homing');
+        for (let i = 0; i < 30; i++) {
+            emitFire(ballPos.x, ballPos.y, ballPos.z, { spread: 0.3, jitter: 7, up: 0, life: 0.6, size: 0.45 });
+        }
+        showGianSpeech(h.pole
+            ? `「${h.pole < 0 ? 'レフト' : 'ライト'}ポールから曲がれぇぇーっ！！ボードへ一直線だーっ！！」`
+            : '「曲がれぇぇーっ！！ホームランボードだーっ！！」');
+    }
+
+    followBallCamera(dt);
+
+    if (t >= 1) {
+        h.active = false;
+        hitBoardBonus = true;
+        isHomeRun = true;
+        playSound('board');
+        const hp = new THREE.Vector3(ballPos.x, ballPos.y, -94.2);
+        spawnFireworks(hp);
+        spawnFireworks(hp.clone().add(new THREE.Vector3(0, 2.5, 0)));
+        for (let i = 0; i < 70; i++) {
+            emitFire(hp.x, hp.y, hp.z, { spread: 1.0, jitter: 12, up: 2, life: 0.9, size: 0.8 });
+        }
+        boardFlashTimer = 1.6;
+        ballMesh.visible = false;
+        ballShadowMesh.visible = false;
+        const distM = Math.max(135, Math.round(maxHitDistance + 15));
+        const how = h.pole ? `${h.pole < 0 ? 'レフト' : 'ライト'}ポール際から大カーブ！` : '燃える一撃！';
+        finishPitch('HOMERUN', 'ホームランボード直撃！！', `${how}飛距離 ${distM}m (+4000pts)`, 4000);
+    }
+}
+
+// 今の打球（ballPos・hitVel）がこのまま飛んだらフェアのホームランになるかを先読みする
+function predictHomeRun() {
+    const p = ballPos.clone();
+    const v = hitVel.clone();
+    const step = 1 / 120;
+    for (let i = 0; i < 2400; i++) {
+        v.y += hitGravity * step;
+        p.addScaledVector(v, step);
+        if (Math.hypot(p.x, p.z) >= FENCE_R) {
+            const fair = p.z < 0 && Math.abs(p.x) <= -p.z + 0.15;
+            return fair && p.y >= FENCE_TOP_CLEAR;
+        }
+        if (p.y <= 0.05 && v.y < 0) return false;
+    }
+    return false;
+}
+
+// 打球を追いかけるダイナミックカメラ
+// カメラは「ホームベース → 打球」を結ぶ線の真後ろに置く。
+// こうするとファウルラインとカメラが同じ面に並ぶので、ライン際・ポール際の打球が
+// 実際の位置どおり（フェアならラインの内側）に見える。
+const _camDir = new THREE.Vector3();
+const _camTarget = new THREE.Vector3();
+function followBallCamera(dt) {
+    let ux, uz;
+    const r = Math.hypot(ballPos.x, ballPos.z);
+    if (boardHoming.active && r > 3) {
+        ux = ballPos.x / r; uz = ballPos.z / r;          // 曲がる打球はその時点の方向
+    } else {
+        const hv = Math.hypot(hitVel.x, hitVel.z) || 1;  // まっすぐ飛ぶ打球は打ち出し方向
+        ux = hitVel.x / hv; uz = hitVel.z / hv;
+    }
+    _camDir.set(ux, 0, uz);
+    _camTarget.set(ballPos.x - ux * 9.5, Math.max(2.5, ballPos.y * 0.65 + 1.5), ballPos.z - uz * 9.5);
+    camera.position.lerp(_camTarget, Math.min(1, 6 * dt));
+    camera.lookAt(ballPos.x + ux * 8, Math.max(1.0, ballPos.y), ballPos.z + uz * 8);
+}
+
+// --- スイング＆ミート判定 ---
+function triggerSwing() {
+    if (isSwinging) return;
+
+    // 投球中でロックオンがONなら、スイング直前にも最新のマーカー位置へ微調整を適用
+    if (currentState === GAME_STATE.PITCHING && lockOnEnabled && pitchMarkerMesh) {
+        updateCursorPositionWithLockOn();
+    }
+
+    if (cursorGroup) {
+        swingAim.x = cursorGroup.position.x;
+        swingAim.y = cursorGroup.position.y;
+    }
+
+    isSwinging = true;
+    swingTimer = 0;
+    setGianExpression('shout', 1.0);
+    prepareSwing();
+
+    if ((currentState === GAME_STATE.PITCHING || currentState === GAME_STATE.WINDUP) && !hasSwungThisPitch) {
+        // 投球動作中・投球中・通過直後のスイングはすべて「スイングした」と数える
+        hasSwungThisPitch = true;
+        playSound('swing');
+        if (currentState === GAME_STATE.WINDUP) {
+            swingTiming = 'early';
+            swingCanHit = false;
+        } else if (pitchPassTimer >= 0) {
+            swingTiming = 'late'; // ボールが通過した後のスイング
+            swingCanHit = false;
+        } else {
+            swingTiming = ballPos.z < -1.45 ? 'early' : ballPos.z > 1.05 ? 'late' : 'miss';
+            swingCanHit = !evaluateHit();
+        }
+    } else if (currentState === GAME_STATE.IDLE) {
+        playSound('swing');
+    }
+}
+
+// --- スイングのポーズ（u: 0=構え → 1=フォロースルー） ---
+function poseSwing(u) {
+    // 溜めを作ってから一気に加速し、大きくフォロースルーするダイナミックな緩急カーブ
+    const ease = Math.pow(Math.sin(u * Math.PI * 0.5), 0.85);
+    const batObj = batPivot.getObjectByName('batMesh');
+    const isRightBatter = batterSide === 'right';
+    const sideSign = isRightBatter ? 1 : -1;
+    const baseStanceX = isRightBatter ? -0.96 : 0.96;
+    const targetY = swingAim.y;
+    const targetX = swingAim.x;
+    // 高低差パラメータ（0.92を基準に、低め < 0, 高め > 0）
+    const heightNorm = THREE.MathUtils.clamp((targetY - 0.92) / 0.32, -1.3, 1.3);
+
+    // ステップイン（踏み込み）＋外角/内角に応じた体重移動
+    const stepForwardZ = -0.14 * Math.sin(Math.min(1, u * 1.3) * Math.PI * 0.5);
+    const distFromBatter = Math.abs(baseStanceX) + targetX * sideSign;
+    const reachAdjustX = THREE.MathUtils.clamp((distFromBatter - 0.96) * 0.38, -0.10, 0.16);
+
+    gianGroup.position.set(baseStanceX + reachAdjustX * sideSign, 0, 0.08 + stepForwardZ);
+    // 腰と体幹をホームベース〜レフト方向へダイナミックに回転
+    gianGroup.rotation.y = (isRightBatter ? Math.PI * 0.44 : -Math.PI * 0.44) + ease * 0.95 * sideSign;
+    // スイングの遠心力に合わせた体幹のわずかな前傾・後傾
+    gianGroup.rotation.z = -0.08 * Math.sin(ease * Math.PI) * sideSign;
+
+    // ど真ん中(0.92)をレベルスイングの基準にし、高め(1.20前後)はしっかり高い位置、低め(0.65前後)は腰を落として振る
+    const crouchOffset = heightNorm < 0 ? heightNorm * 0.14 * ease : heightNorm * 0.08 * ease;
+    batPivot.position.y = 1.06 + (targetY - 0.92) * 0.85 * ease + crouchOffset;
+
+    // 後ろ肩の低いトップ(-0.48)からフォロースルー(+2.64)まで大きく振り抜く
+    batPivot.rotation.y = -0.48 + ease * 3.12;
+    const upperCutPitch = -heightNorm * 0.32;
+    batPivot.rotation.x = upperCutPitch * Math.sin(ease * Math.PI * 0.85);
+    batPivot.rotation.z = -heightNorm * 0.22 * ease;
+
+    if (batObj) {
+        // ど真ん中(0.92)でちょうど水平(Math.PI * 0.5)、高めはヘッドを立て気味、低めはヘッドを下げてすくい上げる
+        const barrelHeightTilt = THREE.MathUtils.clamp((0.92 - targetY) * 0.85, -0.45, 0.65);
+        batObj.rotation.set(
+            -0.22 * (1 - ease) - GIAN_STANCE_BAT_TILT * Math.pow(1 - ease, 3) + upperCutPitch * 0.42 * ease,
+            0,
+            0.38 + GIAN_STANCE_BAT_ROLL * Math.pow(1 - ease, 3) + ease * (Math.PI * 0.50 + barrelHeightTilt - 0.38 + swingRollExtra)
+        );
+    }
+}
+
+// 逆算した補正量を加える（体の踏み込み位置と腕の高さで芯をカーソルへ合わせる）
+function applySwingOffset(weight, u) {
+    gianGroup.position.x += swingOffset.x * weight;
+    gianGroup.position.z += swingOffset.z * weight;
+    batPivot.position.y += (u === undefined) ? swingOffset.y * weight : swingYCorrection(u, weight);
+}
+
+// コースの高さから芯の通過角度を決める（+ = 下から上へ、- = 上から下へ）
+function getSwingPathAngle(aimY) {
+    const hn = THREE.MathUtils.clamp((aimY - 0.92) / 0.38, -1.2, 1.2);
+    if (hn < -0.25) return (-hn - 0.25) * 19;        // 低め: アッパー（最大 約18°）
+    if (hn > 0.25) return -(hn - 0.25) * 14;         // 高め: 上から軽く叩く（最大 約-13°）
+    return (-hn) * 6;                                // 真ん中(0.92): 完全に0°の水平レベルスイング
+}
+
+// 進行度u における芯の高さ補正。インパクト付近では目標の直線軌道に乗せ、離れるにつれ元のスイングへ戻す
+function swingYCorrection(u, weight) {
+    const fi = THREE.MathUtils.clamp(u, 0, 1) * SWING_PATH_SAMPLES;
+    const i0 = Math.floor(fi), i1 = Math.min(SWING_PATH_SAMPLES, i0 + 1);
+    const yNat = THREE.MathUtils.lerp(swingNaturalY[i0], swingNaturalY[i1], fi - i0);
+    const yDes = swingAim.y + swingPathSlope * (u - swingContactU);
+    const du = Math.abs(u - swingContactU);
+    const k = THREE.MathUtils.clamp(1 - (du - 0.07) / 0.16, 0, 1);
+    const w = k * k * (3 - 2 * k);
+    return w * (yDes - yNat) + (1 - w) * swingOffset.y * weight;
+}
+
+function getSweetSpotWorld() {
+    const batObj = batPivot.getObjectByName('batMesh');
+    gianGroup.updateMatrixWorld(true);
+    return batObj.localToWorld(SWEET_SPOT_LOCAL.clone());
+}
+
+// スイング開始時に軌道を逆算：バットが最も前（ホームベース側）へ伸びる瞬間に芯がカーソル位置と一致するよう補正量を求める
+function prepareSwing() {
+    const sideSign = batterSide === 'right' ? 1 : -1;
+    const findContact = (steps) => {
+        let bestScore = -Infinity, bestU = 0.5;
+        const bestP = new THREE.Vector3();
+        for (let i = 0; i <= steps; i++) {
+            const u = i / steps;
+            poseSwing(u);
+            const p = getSweetSpotWorld();
+            const score = sideSign * p.x;
+            if (score > bestScore) { bestScore = score; bestU = u; bestP.copy(p); }
+        }
+        return { u: bestU, p: bestP };
+    };
+    // バット角度（寝かせ具合）を探索し、体の移動・腕の上下が最小になる自然なスイングを選ぶ
+    let bestCost = Infinity, bestRoll = 0;
+    for (let r = -0.4; r <= 1.6001; r += 0.1) {
+        swingRollExtra = r;
+        const c = findContact(32);
+        const cost = Math.abs(swingAim.y - c.p.y) * 1.0 + Math.abs(c.p.z) * 0.8 + Math.abs(swingAim.x - c.p.x) * 0.35;
+        if (cost < bestCost) { bestCost = cost; bestRoll = r; }
+    }
+    swingRollExtra = bestRoll;
+    const contact = findContact(120);
+    swingContactU = contact.u;
+    // 残りのズレは踏み込み位置と腕の高さで吸収し、芯がカーソル位置と完全に一致するようにする
+    swingOffset.set(swingAim.x - contact.p.x, swingAim.y - contact.p.y, 0 - contact.p.z);
+
+    // 補正なしの芯の高さを記録し、インパクト付近の水平移動速度から目標軌道の傾きを求める
+    const pts = [];
+    for (let i = 0; i <= SWING_PATH_SAMPLES; i++) {
+        poseSwing(i / SWING_PATH_SAMPLES);
+        const p = getSweetSpotWorld();
+        swingNaturalY[i] = p.y;
+        pts.push(p);
+    }
+    const ic = Math.round(swingContactU * SWING_PATH_SAMPLES);
+    const ia = Math.max(0, ic - 4), ib = Math.min(SWING_PATH_SAMPLES, ic + 4);
+    const horizSpeed = Math.hypot(pts[ib].x - pts[ia].x, pts[ib].z - pts[ia].z) / ((ib - ia) / SWING_PATH_SAMPLES);
+    swingPathAngleDeg = getSwingPathAngle(swingAim.y);
+    swingPathSlope = Math.tan(THREE.MathUtils.degToRad(swingPathAngleDeg)) * horizSpeed;
+    poseSwing(0);
+}
+
+// 構えから芯の通過点まで補正を徐々に効かせ、通過後はそのまま振り抜く
+function swingOffsetWeight(u) {
+    const k = THREE.MathUtils.clamp(u / Math.max(0.001, swingContactU), 0, 1);
+    return k * k * (3 - 2 * k);
+}
+
+// スイング時間 → ポーズ進行度（SWING_CONTACT_T の瞬間に必ず芯がカーソルを通過する）
+function swingProgressAt(t) {
+    if (t < SWING_CONTACT_T) return swingContactU * (t / SWING_CONTACT_T);
+    const rest = (t - SWING_CONTACT_T) / (SWING_DURATION - SWING_CONTACT_T);
+    return swingContactU + (1 - swingContactU) * Math.min(1, rest);
+}
+
+function resetBatterPose() {
+    const isRightBatter = batterSide === 'right';
+    gianGroup.position.set(isRightBatter ? -0.96 : 0.96, 0, 0.08);
+    gianGroup.rotation.set(0, isRightBatter ? Math.PI * 0.44 : -Math.PI * 0.44, 0);
+    batPivot.position.y = 1.06;
+    batPivot.rotation.set(0, -0.48, 0);
+    const batObj = batPivot.getObjectByName('batMesh');
+    if (batObj) batObj.rotation.set(-0.22 - GIAN_STANCE_BAT_TILT, 0, 0.38 + GIAN_STANCE_BAT_ROLL);
+}
+
+function evaluateHit() {
+    // ボールの現在Z位置（0がホームベース中央、ガキ大将のバット通過面）
+    const zDiff = ballPos.z;
+    // 前後タイミング許容幅（広め）。早い・遅いタイミングではファウルや引っ張り/流し打ちになる
+    if (zDiff < -1.45 || zDiff > 1.05) return false;
+
+    // クリックした瞬間のボール位置と狙い位置で判定
+    const dx = ballPos.x - swingAim.x;
+    const dy = ballPos.y - swingAim.y;
+    const distXY = Math.hypot(dx, dy);
+
+    // 当たり判定（ミート=広い / 強振=狭い）
+    const P = SWING_MODES[swingMode];
+    const maxHitRadius = P.hitRadius;
+    if (distXY > maxHitRadius) {
+        return false; // 空振り
+    }
+
+    // --- バットに当たった！多様な打球計算 ---
+    currentState = GAME_STATE.HIT;
+    setPitchMarkerOpacity(0);
+
+    // ボールをバットの芯付近（インパクト位置）にスナップさせ、バットが通過する瞬間に打ち返す
+    const snapScale = distXY > 0.08 ? 0.08 / distXY : 1;
+    ballPos.set(swingAim.x + dx * snapScale, swingAim.y + dy * snapScale, 0);
+    ballMesh.position.copy(ballPos);
+    hitLaunchDelay = Math.max(0, SWING_CONTACT_T - swingTimer);
+
+    const accuracy = Math.max(0, 1 - (distXY / maxHitRadius)); // 1.0(真芯) 〜 0.0(バットの先/根元)
+    const timingRatio = THREE.MathUtils.clamp(zDiff / 0.95, -1.2, 1.2); // マイナス=早振り、プラス=遅れ振り
+    const isJustTiming = Math.abs(zDiff) <= 0.40;
+
+    // 真芯かつジャストタイミングなら完璧なホームラン弾道
+    const isPerfectHit = (distXY <= P.perfectRadius && isJustTiming);
+    const isRightBatter = batterSide === 'right';
+    const pullSign = isRightBatter ? -1 : 1; // 右打者は早振りでレフト(-X)へ引っ張り
+
+    let baseExitSpeed, launchAngleDeg, sprayAngleDeg;
+
+    if (isPerfectHit && P.perfectHomerun) {
+        // 強振の真芯：文句なしのホームラン弾道
+        baseExitSpeed = 56 + (currentPitchKmh - 80) * 0.12;
+        launchAngleDeg = 28;
+        // 早めなら引っ張り、遅めなら逆方向（流し打ち）へのホームラン
+        sprayAngleDeg = pullSign * (-timingRatio * 55) + (dx * 20);
+        // ときどきレフト・ライトどちらのポール際へも（闘魂モード中は出やすい）
+        if (Math.random() < (tokonActive ? 0.5 : 0.3)) {
+            const poleSide = Math.abs(timingRatio) > 0.12
+                ? Math.sign(pullSign * -timingRatio)   // 早め=引っ張り側、遅め=逆方向側のポール
+                : (Math.random() < 0.5 ? -1 : 1);
+            sprayAngleDeg = poleSide * (37 + Math.random() * 6.5); // 37〜43.5°（フェアゾーン内）
+        }
+    } else if (isPerfectHit) {
+        // ミートの真芯：外野の間を鋭く破るライナー（たまにスタンドイン）
+        baseExitSpeed = 45;
+        launchAngleDeg = 21;
+        sprayAngleDeg = pullSign * (-timingRatio * 30) + (dx * 25);
+    } else if (accuracy >= 0.72 && Math.abs(zDiff) <= P.sweetTiming) {
+        // 芯に近いが完璧ではない：フェンス手前で失速する大飛球やライナー性のヒット
+        baseExitSpeed = 35 + accuracy * 12 + (currentPitchKmh - 80) * 0.06;
+        launchAngleDeg = 33 - (dy / maxHitRadius) * 20;
+        sprayAngleDeg = pullSign * (-timingRatio * 34) + (dx * 25);
+    } else if (accuracy >= 0.38) {
+        // 中間当たり：ゴロ・ライナー・内野/外野フライ
+        baseExitSpeed = 20 + accuracy * 18;
+        // バットの下側を叩く(dy > 0)とゴロ、上側(dy < 0)をこすると高いフライになる
+        launchAngleDeg = P.midLaunchBase - (dy / maxHitRadius) * P.midLaunchSlope;
+        launchAngleDeg = Math.max(-14, Math.min(62, launchAngleDeg));
+        sprayAngleDeg = pullSign * (-timingRatio * 36) + (dx * 28);
+    } else {
+        // バットの先・根元・タイミングが大きくズレた当たり：ファウルやボテボテのゴロ・ポップフライ
+        baseExitSpeed = 14 + accuracy * 16;
+        launchAngleDeg = (dy <= 0 || Math.random() < P.weakFlyChance - 0.5) ? 54 : -8;
+        // タイミングが大きくズレているとファウルゾーンへ切れやすい（毎回ではない）
+        const bigTimingMiss = Math.abs(timingRatio) > 0.55;
+        const foulChance = bigTimingMiss ? 0.55 : 0.25;
+        if (Math.random() < foulChance) {
+            const foulPush = bigTimingMiss ? (timingRatio > 0 ? 52 : -52) : (Math.random() < 0.5 ? -50 : 50);
+            sprayAngleDeg = pullSign * (-foulPush) + (dx * 30);
+        } else {
+            // フェアゾーンへのボテボテのゴロ・ポップフライ
+            sprayAngleDeg = pullSign * (-timingRatio * 30) + (Math.random() - 0.5) * 30;
+        }
+    }
+
+    sprayAngleDeg = Math.max(-72, Math.min(72, sprayAngleDeg));
+
+    // --- 飛距離の作り分け（シングル / ツーベース / スリーベース / ホームランがバランスよく出るように） ---
+    // 当たりの質（芯への近さ × タイミング）から狙いの飛距離を決め、打球速度を逆算する
+    if (!(isPerfectHit && P.perfectHomerun) && accuracy >= 0.38) {
+        const timingQ = THREE.MathUtils.clamp(1 - Math.abs(zDiff) / 1.0, 0, 1);
+        const q = accuracy * (0.55 + 0.45 * timingQ); // 0.2〜1.0
+        let carry;
+        if (isPerfectHit) {
+            // ミートの真芯：外野の間〜フェンス際の長打
+            carry = P.perfectCarry[0] + Math.random() * P.perfectCarry[1];
+        } else if (accuracy >= 0.72 && Math.abs(zDiff) <= P.sweetTiming) {
+            // 芯に近い当たり：外野の間を破る長打〜フェンス際、たまにホームラン
+            launchAngleDeg = THREE.MathUtils.clamp(launchAngleDeg, 14, 34);
+            carry = P.sweetCarry[0] + q * P.sweetCarry[1] + Math.random() * P.sweetCarry[2];
+        } else {
+            // 中間当たり：ライナーやフライ。外野前ヒット〜外野の間まで
+            carry = P.midCarry[0] + q * P.midCarry[1] + Math.random() * P.midCarry[2];
+        }
+        // ゴロ（低い打球）とポップフライはそのまま（遠くへ飛ばない）
+        if (launchAngleDeg >= 8 && launchAngleDeg <= 45) {
+            const sin2 = Math.sin(THREE.MathUtils.degToRad(launchAngleDeg) * 2);
+            baseExitSpeed = Math.sqrt(carry * Math.abs(hitGravity) / Math.max(0.35, sin2));
+        }
+    }
+
+    const launchRad = THREE.MathUtils.degToRad(launchAngleDeg);
+    const sprayRad = THREE.MathUtils.degToRad(sprayAngleDeg);
+
+    const horizontalSpeed = baseExitSpeed * Math.cos(launchRad);
+    hitVel.set(
+        horizontalSpeed * Math.sin(sprayRad),
+        baseExitSpeed * Math.sin(launchRad),
+        -horizontalSpeed * Math.cos(sprayRad)
+    );
+
+    maxHitDistance = 0;
+    isHomeRun = false;
+    hitBoardBonus = false;
+
+    // 燃える闘魂モード中に芯でとらえたら、どんな打球もホームランボードへ
+    // 闘魂モード中は、芯でとらえた打球に加えて「普通ならホームランになる打球」もボードへ
+    const isTokonShot = tokonActive && ((distXY <= 0.2 && Math.abs(zDiff) <= 0.55) || predictHomeRun());
+    if (isTokonShot) {
+        startBoardHoming(Math.abs(sprayAngleDeg) >= 34 ? Math.sign(sprayAngleDeg) : 0);
+        playSound('homerun');
+        showGianSpeech('「燃えろ闘魂！！ホームランボードをぶち抜けーっ！！」');
+        return true;
+    }
+
+    if (isPerfectHit) {
+        playSound('homerun');
+        showGianSpeech('「完璧だ！！これが世界一のガキ大将打法だーっ！！」');
+    } else if (accuracy >= 0.72 && launchAngleDeg >= 20 && launchAngleDeg <= 38) {
+        playSound('homerun');
+        showGianSpeech(getRandomSpeech('homerun'));
+    } else {
+        playSound('hit');
+        showGianSpeech(getRandomSpeech('hit'));
+    }
+    return true;
+}
+
+function setPitchMarkerOpacity(alpha) {
+    if (!pitchMarkerMesh) return;
+    pitchMarkerMesh.children.forEach(child => {
+        if (child.material) {
+            child.material.opacity = child.name === 'center' ? alpha * 0.9 : alpha;
+        }
+    });
+}
+
+// --- 投球開始処理 ---
+function startPitch() {
+    if (currentState !== GAME_STATE.IDLE || ballsLeft <= 0) return;
+
+    initAudio();
+    currentState = GAME_STATE.WINDUP;
+    windupTimer = 0;
+    hasSwungThisPitch = false;
+    pitchPassTimer = -1;
+    swingTiming = '';
+    document.getElementById('pitch-btn').disabled = true;
+    document.getElementById('pitch-btn').classList.add('opacity-50');
+
+    // 球種・球速決定（実践モードは範囲内のランダム球速＋ランダム変化球）
+    const pitchTypes = ['straight', 'slider', 'curve', 'fork', 'shoot', 'sinker'];
+    if (practiceLevel) {
+        const L = PRACTICE_LEVELS[practiceLevel];
+        const steps = Math.round((L.max - L.min) / 5);
+        currentPitchKmh = L.min + 5 * Math.floor(Math.random() * (steps + 1));
+        activePitchType = pitchTypes[Math.floor(Math.random() * pitchTypes.length)];
+    } else {
+        currentPitchKmh = pitchSpeedKmh;
+        activePitchType = selectedPitchType === 'random'
+            ? pitchTypes[Math.floor(Math.random() * pitchTypes.length)]
+            : selectedPitchType;
+    }
+    // 球速から到達時間を計算（80km/hはよりゆっくり、160km/hはそのままの体感速度に調整）
+    const speedRatio = THREE.MathUtils.clamp((currentPitchKmh - 80) / 80, 0, 1);
+    const effectiveKmh = THREE.MathUtils.lerp(56, 160, Math.pow(speedRatio, 1.25));
+    const speedMps = (effectiveKmh * 1000) / 3600;
+    pitchDuration = (18.44 / speedMps) * 1.18;
+
+    // 球速に応じた変化量スケール（80km/hでは控えめ 0.42倍、160km/hでは鋭く大きく 1.05倍）
+    // 80km/hではキレを小さく(0.18倍)、160km/hは従来どおり(1.05倍)。間は球速に応じてなめらかに増える
+    const breakScale = 0.18 + Math.pow(speedRatio, 1.2) * 0.87;
+
+    // 右投手(+1)と左投手(-1)で横変化の向きを反転
+    // 右投手のスライダーはキャッチャー視点で左から右(+X: 右打者の外角方向)へ曲がり、左投手はその逆(-X)
+    const handSign = pitcherHand === 'right' ? 1 : -1;
+
+    // 最終到達点は必ずストライクゾーン内（幅0.52m, 高さ0.62m -> 半径約0.20m以内）にする
+    const finalStrikeX = (Math.random() - 0.5) * 0.36;
+    const finalStrikeY = 0.92 + (Math.random() - 0.5) * 0.40;
+
+    // 変化球の変化量設定（ボールゾーンへ向かう初期軌道から、変化してストライクゾーンに入る！）
+    pitchBreakOffset.set(0, 0, 0);
+    let typeName = 'ストレート';
+    let arrowText = '・';
+    if (activePitchType === 'slider') {
+        pitchBreakOffset.set(0.32 * handSign * breakScale, -0.06 * breakScale, 0);
+        typeName = 'スライダー';
+        arrowText = handSign > 0 ? '→' : '←';
+    } else if (activePitchType === 'curve') {
+        pitchBreakOffset.set(0.24 * handSign * breakScale, -0.32 * breakScale, 0);
+        typeName = 'カーブ';
+        arrowText = handSign > 0 ? '↘' : '↙';
+    } else if (activePitchType === 'fork') {
+        pitchBreakOffset.set(0.0, -0.36 * breakScale, 0);
+        typeName = 'フォーク';
+        arrowText = '↓';
+    } else if (activePitchType === 'shoot') {
+        pitchBreakOffset.set(-0.30 * handSign * breakScale, -0.06 * breakScale, 0);
+        typeName = 'シュート';
+        arrowText = handSign > 0 ? '←' : '→';
+    } else if (activePitchType === 'sinker') {
+        // 利き腕側へ曲がりながら沈む。右投手はシンカー、左投手はスクリュー
+        pitchBreakOffset.set(-0.24 * handSign * breakScale, -0.28 * breakScale, 0);
+        typeName = pitcherHand === 'right' ? 'シンカー' : 'スクリュー';
+        arrowText = handSign > 0 ? '↙' : '↘';
+    }
+
+    if (finalPointMarker) finalPointMarker.position.set(finalStrikeX, finalStrikeY, 0.04);
+
+    // ストレート軌道としての初期狙い位置 ＝ 「最終ストライク位置」から「変化量」を引いた位置
+    pitchTargetPos.set(
+        finalStrikeX - pitchBreakOffset.x,
+        finalStrikeY - pitchBreakOffset.y,
+        0
+    );
+
+    // 投球前に球種・球速・利き腕を表示
+    const announceBox = document.getElementById('pitch-announce');
+    const handLabelText = pitcherHand === 'right' ? '右投' : '左投';
+    document.getElementById('announce-type').textContent = `${tokonActive ? '🔥' : ''}${handLabelText}・${typeName}`;
+    document.getElementById('announce-arrow').textContent = arrowText;
+    document.getElementById('announce-speed').textContent = `${currentPitchKmh}km/h`;
+    announceBox.classList.remove('hidden');
+
+    // 投球準備中はロボットの手にボールを持たせる
+    if (heldBallMesh) heldBallMesh.visible = true;
+    ballPos.copy(pitchStartPos);
+    ballMesh.position.copy(ballPos);
+    ballMesh.visible = false;
+    ballShadowMesh.position.set(ballPos.x, 0.03, ballPos.z);
+    ballShadowMesh.visible = false;
+    pitchProgress = 0;
+
+    drawMachineDisplay();
+    playSound('pitch');
+
+    // ロボットアームのワインドアップ動作の後にリリース
+    setTimeout(() => {
+        if (currentState === GAME_STATE.WINDUP) {
+            if (heldBallMesh) heldBallMesh.visible = false;
+            ballMesh.visible = true;
+            ballShadowMesh.visible = true;
+            currentState = GAME_STATE.PITCHING;
+        }
+    }, 380);
+}
+
+// 打球方向と落下距離から、シングル / ツーベース / スリーベースを決める
+// 角度：0°=センター、マイナス=レフト側、プラス=ライト側、±45°=ファウルライン
+function judgeHitType(x, z, dist, fenceHit) {
+    const ang = THREE.MathUtils.radToDeg(Math.atan2(x, -z));
+    const a = Math.abs(ang);
+    const L = ang < 0;
+    let dir, zone;
+    if (a < 10) { dir = 'センター'; zone = 'center'; }
+    else if (a < 22) { dir = L ? '左中間' : '右中間'; zone = 'gap'; }
+    else if (a < 36) { dir = L ? 'レフト' : 'ライト'; zone = 'field'; }
+    else { dir = L ? 'レフト線' : 'ライト線'; zone = 'line'; }
+    const nearLine = a >= 43.5; // ライン際ギリギリ
+
+    // ゾーンごとの長打ライン。センター正面に三塁打はなし
+    let bases = 1;
+    if (fenceHit) {
+        // フェンス直撃：最低でもツーベース。外野の間・線際はクッションボールが転々としてスリーベースも
+        bases = 2;
+        if (zone === 'gap' && Math.random() < 0.65) bases = 3;
+        else if (zone === 'line' && Math.random() < 0.7) bases = 3;
+        else if (zone === 'field' && Math.random() < 0.3) bases = 3;
+    } else if (zone === 'center') {
+        if (dist >= 76) bases = 2;                               // センターの頭上を越える
+    } else if (zone === 'gap') {
+        if (dist >= 76) bases = Math.random() < 0.6 ? 3 : 2;     // 外野の間を深く破ればスリーベース
+        else if (dist >= 60) bases = 2;
+    } else if (zone === 'field') {
+        if (dist >= 82) bases = Math.random() < 0.25 ? 3 : 2;    // 頭上を越えて転々
+        else if (dist >= 68) bases = 2;
+    } else { // 線際
+        if (dist >= 70) bases = Math.random() < 0.6 ? 3 : 2;     // コーナーを転々とすればスリーベース
+        else if (dist >= 50) bases = 2;
+    }
+
+    const lineNote = nearLine ? '（ライン際ギリギリ フェア！）' : '';
+    const ptsBase = Math.round(dist * 4);
+    if (bases === 3) {
+        const desc = fenceHit ? `${dir}フェンス直撃、クッションボールが転々！` : `${dir}を破る！`;
+        return { title: 'スリーベースヒット！！！', desc: desc + lineNote, pts: ptsBase + 600, speech: 'triple' };
+    }
+    if (bases === 2) {
+        let desc;
+        if (fenceHit) desc = `${dir}フェンス直撃！`;
+        else if (zone === 'gap') desc = `${dir}を真っ二つ！`;
+        else if (zone === 'line') desc = `${dir}を破る！`;
+        else desc = `${dir}の頭上を越える！`;
+        return { title: 'ツーベースヒット！！', desc: desc + lineNote, pts: ptsBase + 300, speech: 'double' };
+    }
+    const where = zone === 'line' ? `${dir}際へ` : (dist < 55 && zone !== 'gap') ? `${dir}前` : `${dir}へ`;
+    return { title: 'ヒット！！', desc: `${where}のクリーンヒット！` + lineNote, pts: ptsBase, speech: 'single' };
+}
+
+// 打球の落下地点マーカー（フェア=緑 / ファウル=赤）
+let landingMarker = null;
+function showLandingMarker(x, z, fair) {
+    if (!landingMarker) {
+        landingMarker = new THREE.Mesh(
+            new THREE.RingGeometry(0.7, 1.1, 32),
+            new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+        );
+        landingMarker.rotation.x = -Math.PI / 2;
+        scene.add(landingMarker);
+    }
+    landingMarker.material.color.setHex(fair ? 0x4ade80 : 0xef4444);
+    landingMarker.position.set(x, 0.03, z);
+    landingMarker.visible = true;
+}
+
+function finishPitch(resultType, titleText, subText, points, speechCat) {
+    if (currentState === GAME_STATE.RESULT || currentState === GAME_STATE.GAMEOVER) return;
+    currentState = GAME_STATE.RESULT;
+    ballsLeft = Math.max(0, ballsLeft - 1);
+
+    if (resultType === 'HOMERUN') {
+        setGianExpression('happy', 2.4);
+        gianCelebrateTimer = 1.6;
+    } else if (resultType === 'HIT') {
+        setGianExpression('happy', 2.0);
+    } else {
+        setGianExpression('whiff', 2.0);
+    }
+
+    if (resultType === 'HOMERUN') {
+        hrCount += 1;
+        hitCount += 1;
+        totalScore += points;
+    } else if (resultType === 'HIT') {
+        hitCount += 1;
+        totalScore += points;
+    }
+    if (speechCat) {
+        showGianSpeech(getRandomSpeech(speechCat));
+    } else if (resultType === 'MISS') {
+        showGianSpeech(getRandomSpeech('miss'));
+    }
+
+    updateHUD();
+
+    const overlay = document.getElementById('feedback-overlay');
+    const titleEl = document.getElementById('result-title');
+    const subEl = document.getElementById('result-sub');
+
+    titleEl.textContent = titleText;
+    subEl.textContent = subText;
+
+    if (resultType === 'HOMERUN') {
+        titleEl.className = 'result-banner text-5xl sm:text-7xl font-black text-yellow-300 tracking-wider mb-2';
+    } else if (resultType === 'HIT') {
+        titleEl.className = 'result-banner text-5xl sm:text-7xl font-black text-sky-300 tracking-wider mb-2';
+    } else {
+        titleEl.className = 'result-banner text-5xl sm:text-7xl font-black text-gray-300 tracking-wider mb-2';
+    }
+
+    overlay.classList.remove('hidden');
+
+    setTimeout(() => {
+        overlay.classList.add('hidden');
+        document.getElementById('pitch-announce').classList.add('hidden');
+        ballMesh.visible = false;
+        ballShadowMesh.visible = false;
+        if (landingMarker) landingMarker.visible = false;
+        setPitchMarkerOpacity(0);
+        pitchMarkerMesh.scale.setScalar(1.0);
+        applyPitcherHand();
+
+        camera.position.set(0, 2.35, 4.6);
+        camera.lookAt(0, 1.1, -12);
+
+        setBallFire(false);
+        boardHoming.active = false;
+
+        if (ballsLeft <= 0) {
+            if (tokonActive) setTokonMode(false);
+            showGameOver();
+        } else {
+            currentState = GAME_STATE.IDLE;
+            const pitchBtn = document.getElementById('pitch-btn');
+            pitchBtn.disabled = false;
+            pitchBtn.classList.remove('opacity-50');
+            const nextPitchNo = 10 - ballsLeft + 1;
+            if (allTokonEnabled) {
+                // 「すべて燃える闘魂モード」中は全打席燃えたまま（バナーは最初の1回だけ）
+                if (!tokonActive) setTokonMode(true);
+            } else {
+                // 通常は1球限り。次の球が闘魂の1球なら、投球前に発動を知らせる
+                if (tokonActive) setTokonMode(false);
+                if (nextPitchNo === tokonPitchNumber) setTokonMode(true);
+            }
+        }
+    }, 2200);
+}
+
+function showGameOver() {
+    currentState = GAME_STATE.GAMEOVER;
+    document.getElementById('final-hr').textContent = `${hrCount}本`;
+    document.getElementById('final-hit').textContent = `${hitCount}本`;
+    document.getElementById('final-score').textContent = `${totalScore}`;
+
+    let comment = '「ちくしょう！もう1回だ、もう1回！」';
+    if (hrCount >= 7) {
+        comment = '「ガハハハ！おれ様がプロ野球の4番打者だ！」';
+    } else if (hrCount >= 4) {
+        comment = '「どうだ見たか！おれの豪快なホームランを！」';
+    } else if (hitCount >= 4) {
+        comment = '「まあまあだな！次は全部ホームランにしてやる！」';
+    }
+    document.getElementById('gian-rank-comment').textContent = comment;
+
+    document.getElementById('modal-title').textContent = practiceLevel ? `10球終了！結果発表（実践・${PRACTICE_LEVELS[practiceLevel].label}）` : '10球終了！結果発表';
+    document.getElementById('modal-desc').classList.add('hidden');
+    document.getElementById('result-summary').classList.remove('hidden');
+    document.getElementById('start-game-btn').textContent = 'もう1セット挑戦する！';
+    document.getElementById('modal-overlay').classList.remove('hidden');
+}
+
+function resetGame(level) {
+    practiceLevel = (typeof level === 'string' && PRACTICE_LEVELS[level]) ? level : null;
+    const badge = document.getElementById('practice-badge');
+    badge.classList.toggle('hidden', !practiceLevel);
+    if (practiceLevel) {
+        const L = PRACTICE_LEVELS[practiceLevel];
+        badge.textContent = `⚔️ 実践・${L.label}（${L.min}〜${L.max}km/h）`;
+    }
+    ballsLeft = 10;
+    hrCount = 0;
+    hitCount = 0;
+    totalScore = 0;
+    updateHUD();
+
+    // 闘魂モードの発動球を6〜10球目からランダムに決め直す
+    tokonPitchNumber = 6 + Math.floor(Math.random() * 5);
+    boardHoming.active = false;
+    setBallFire(false);
+    setTokonMode(false);
+
+    document.getElementById('modal-overlay').classList.add('hidden');
+    document.getElementById('pitch-announce').classList.add('hidden');
+    const pitchBtn = document.getElementById('pitch-btn');
+    pitchBtn.disabled = false;
+    pitchBtn.classList.remove('opacity-50');
+
+    currentState = GAME_STATE.IDLE;
+    drawMachineDisplay();
+    if (allTokonEnabled) {
+        setTokonMode(true); // 1球目から全打席燃える
+    } else {
+        showGianSpeech('「よし、かかってこい！全部ぶっ飛ばしてやるぜ！」');
+    }
+}
+
+function updateHUD() {
+    document.getElementById('balls-left').textContent = ballsLeft;
+    document.getElementById('hr-count').textContent = hrCount;
+    document.getElementById('score-val').textContent = totalScore;
+}
+
+// --- 花火エフェクト ---
+function spawnFireworks(pos) {
+    const colors = [0xfef08a, 0xf97316, 0xef4444, 0x38bdf8, 0x4ade80];
+    for (let i = 0; i < 45; i++) {
+        const mesh = new THREE.Mesh(
+            new THREE.SphereGeometry(0.28, 8, 8),
+            new THREE.MeshBasicMaterial({ color: colors[i % colors.length] })
+        );
+        mesh.position.copy(pos);
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.random() * Math.PI;
+        const spd = 8 + Math.random() * 14;
+        fireworks.push({
+            mesh,
+            vel: new THREE.Vector3(
+                spd * Math.sin(phi) * Math.cos(theta),
+                spd * Math.cos(phi) + 5,
+                spd * Math.sin(phi) * Math.sin(theta)
+            ),
+            life: 1.4
+        });
+        scene.add(mesh);
+    }
+}
+
+// --- ガキ大将のセリフ ---
+let speechTimeout = null;
+function showGianSpeech(text) {
+    const box = document.getElementById('gian-speech');
+    document.getElementById('gian-speech-text').textContent = text;
+    box.classList.remove('opacity-0');
+    if (speechTimeout) clearTimeout(speechTimeout);
+    speechTimeout = setTimeout(() => {
+        box.classList.add('opacity-0');
+    }, 2800);
+}
+
+function getRandomSpeech(category) {
+    const lines = {
+        homerun: [
+            '「ガハハハ！場外まで飛んでいけーっ！」',
+            '「おれの打球は誰にも止められねえぞ！」',
+            '「みんな見たか！これが4番のパワーだ！」',
+            '「どうだ！おれ様のバットに不可能はねえ！」',
+            '「今の打球、雲の上まで行ったんじゃねえか？」',
+            '「軽く振っただけでこれだぜ！ガハハ！」',
+            '「みんな拍手しろーっ！ホームランだぞ！」'
+        ],
+        hit: [
+            '「よしっ！いい当たりだぜ！」',
+            '「ヘッ、こんな球楽勝だぜ！」',
+            '「次はもっとデカいのを打ってやる！」',
+            '「いい音したなぁ！手ごたえアリだ！」',
+            '「飛んでけ飛んでけーっ！」',
+            '「芯にビリッときたぜ！」'
+        ],
+        single: [
+            '「ヒットはヒットだ！文句あるか！」',
+            '「よーし出塁だ！ここからが本番よ！」',
+            '「コツコツ当てるのもおれの実力だぜ！」',
+            '「今日は調子がいいぞ、次はもっと飛ばす！」'
+        ],
+        double: [
+            '「ツーベースだ！おれの足もなかなかだろ？」',
+            '「ガハハ！外野の間を真っ二つだぜ！」',
+            '「二塁まで一気に駆け抜けてやったぜ！」',
+            '「長打が打てるのが4番ってもんよ！」'
+        ],
+        triple: [
+            '「スリーベース！おれの俊足を見たか！」',
+            '「ゼエゼエ…三塁まで走りきったぜ！」',
+            '「外野のやつら、追いつけるもんか！」',
+            '「あと少しでランニングホームランだったな！」'
+        ],
+        foul: [
+            '「チッ、ちょっと切れちまったか！」',
+            '「タイミングはバッチリだ、次は前に飛ばす！」',
+            '「ファウルで粘るのも4番の仕事よ！」',
+            '「惜しい！ポールまであと少しだったぜ！」'
+        ],
+        bote: [
+            '「ぐぬぬ…当たりが悪かったぜ」',
+            '「今のは手がすべっただけだ！」',
+            '「ボテボテでも気合いは満点だ！」',
+            '「次はちゃんと芯で打ってやる！」'
+        ],
+        miss: [
+            '「くそっ、今の球はちょっと速すぎたな！」',
+            '「チッ、バットが風を切っただけだ！」',
+            '「次は絶対に芯でとらえてやる！」',
+            '「今のは素振りの確認だ！わざとだぞ！」',
+            '「くそーっ、ボールが逃げやがった！」',
+            '「よく見てろよ、次こそ当てる！」'
+        ],
+        watch: [
+            '「今のは見送ったんだよ！」',
+            '「フン、おれの好きな球じゃねえ！」',
+            '「見てただけだ！次が本番だぜ！」',
+            '「振らないのも作戦のうちよ！」'
+        ]
+    };
+    const arr = lines[category] || lines.hit;
+    return arr[Math.floor(Math.random() * arr.length)];
+}
+
+// --- メインアニメーションループ ---
+function animate(time) {
+    requestAnimationFrame(animate);
+
+    const dt = lastTime ? Math.min((time - lastTime) / 1000, 0.05) : 0.016;
+    lastTime = time;
+
+    // 1. スイング。逆算済みの軌道で、SWING_CONTACT_T の瞬間にバットの芯がカーソル位置を通過する
+    if (isSwinging) {
+        swingTimer += dt;
+        const swingU = swingProgressAt(swingTimer);
+        poseSwing(swingU);
+        applySwingOffset(swingOffsetWeight(swingU), swingU);
+
+        // 早振りでもスイング中にボールが打てる範囲に来ればミートできる
+        if (swingCanHit) {
+            if (currentState === GAME_STATE.PITCHING && swingTimer <= SWING_GRACE) {
+                if (evaluateHit()) swingCanHit = false;
+            } else {
+                swingCanHit = false;
+            }
+        }
+
+        if (swingTimer >= SWING_DURATION) {
+            isSwinging = false;
+            swingCanHit = false;
+            resetBatterPose();
+        }
+    }
+
+    // 1.5 ロボット投手の投球モーション
+    if (currentState === GAME_STATE.WINDUP && machineArmGroup) {
+        windupTimer += dt;
+        const wRatio = Math.min(1, windupTimer / 0.38);
+        const sideSign = pitcherHand === 'right' ? 1 : -1;
+        // 腕を後ろへ大きく振りかぶってから前へ振り下ろす
+        machineArmGroup.rotation.x = 0.15 - Math.sin(wRatio * Math.PI * 0.75) * 0.85;
+        machineArmGroup.rotation.z = sideSign * 0.22;
+    } else if (currentState === GAME_STATE.PITCHING && machineArmGroup) {
+        const follow = Math.min(1, pitchProgress * 5.0);
+        const sideSign = pitcherHand === 'right' ? 1 : -1;
+        machineArmGroup.rotation.x = THREE.MathUtils.lerp(-0.45, 1.45, follow);
+        machineArmGroup.rotation.z = sideSign * THREE.MathUtils.lerp(0.22, -0.15, follow);
+    }
+
+    // 2. 投球中のボール軌道計算
+    if (currentState === GAME_STATE.PITCHING) {
+        pitchProgress += dt / pitchDuration;
+
+        const currentZ = THREE.MathUtils.lerp(pitchStartPos.z, pitchTargetPos.z, pitchProgress);
+
+        const clampedProg = Math.min(1.0, Math.max(0, pitchProgress));
+        const breakFactor = Math.pow(clampedProg, 2.1);
+        const currentX = THREE.MathUtils.lerp(pitchStartPos.x, pitchTargetPos.x, pitchProgress) + pitchBreakOffset.x * breakFactor;
+        const arcY = Math.sin(Math.min(1, pitchProgress) * Math.PI) * 0.18;
+        const currentY = THREE.MathUtils.lerp(pitchStartPos.y, pitchTargetPos.y, pitchProgress) + arcY + pitchBreakOffset.y * breakFactor;
+
+        ballPos.set(currentX, currentY, currentZ);
+        ballMesh.position.copy(ballPos);
+        ballMesh.rotation.x += 25 * dt;
+
+        ballShadowMesh.position.set(currentX, 0.03, currentZ);
+
+        // 投球予測マーカー（〇）：ストレート軌道位置から変化球軌道に沿ってリアルタイムにスライド移動！
+        const markerX = pitchTargetPos.x + pitchBreakOffset.x * breakFactor;
+        const markerY = pitchTargetPos.y + pitchBreakOffset.y * breakFactor;
+        pitchMarkerMesh.position.set(markerX, markerY, 0.02);
+        setPitchMarkerOpacity(0.88);
+
+        // ロックオン（ミートポイント自動補正）適用
+        updateCursorPositionWithLockOn();
+
+        // ミートカーソルと〇マーカーが重なったら〇を拡大して知らせる
+        const cursorToMarker = Math.hypot(markerX - cursorGroup.position.x, markerY - cursorGroup.position.y);
+        if (cursorToMarker <= 0.11 * SWING_MODES[swingMode].cursorScale) {
+            pitchMarkerMesh.scale.setScalar(1.25);
+        } else {
+            pitchMarkerMesh.scale.setScalar(1.0);
+        }
+
+        // 空振り後、ホームベースを過ぎたボールは表示しない（カメラ手前で止まって見えるため）
+        if (hasSwungThisPitch && !swingCanHit && ballPos.z > 0.5) {
+            ballMesh.visible = false;
+            ballShadowMesh.visible = false;
+        }
+
+        // キャッチャーミット位置を通過したら、少しだけ猶予を置いて見逃し・空振りを確定
+        // （速球だと通過が一瞬なので、わずかに遅れたクリックも「スイング」として数える）
+        if (ballPos.z > 1.35) {
+            ballMesh.visible = false;
+            ballShadowMesh.visible = false;
+            setPitchMarkerOpacity(0);
+            pitchMarkerMesh.scale.setScalar(1.0);
+            if (pitchPassTimer < 0) pitchPassTimer = 0;
+            pitchPassTimer += dt;
+            if (pitchPassTimer >= 0.25) {
+                let msg = '見逃し！', sub = '〇マーカーにカーソルを合わせよう！';
+                if (hasSwungThisPitch) {
+                    msg = '空振り！';
+                    if (swingTiming === 'early') sub = '振りが早い！ボールをよく引きつけよう';
+                    else if (swingTiming === 'late') sub = '振り遅れ！少し早めにスイングしよう';
+                }
+                finishPitch('MISS', msg, sub, 0, hasSwungThisPitch ? 'miss' : 'watch');
+            }
+        }
+    }
+
+    // 3. 打球飛行中の物理計算＆カメラ追従
+    if (currentState === GAME_STATE.HIT && hitLaunchDelay > 0) {
+        // バットの芯がボールに届くまでインパクト位置で待機
+        hitLaunchDelay -= dt;
+        ballMesh.position.copy(ballPos);
+    } else if (currentState === GAME_STATE.HIT && boardHoming.active) {
+        // 燃える闘魂ショット：ホームランボードへ誘導
+        updateBoardHoming(dt);
+    } else if (currentState === GAME_STATE.HIT) {
+        _prevBallPos.copy(ballPos);
+        hitVel.y += hitGravity * dt;
+        ballPos.addScaledVector(hitVel, dt);
+        ballMesh.position.copy(ballPos);
+        ballShadowMesh.position.set(ballPos.x, 0.03, ballPos.z);
+
+        const dist = Math.hypot(ballPos.x, ballPos.z);
+        if (dist > maxHitDistance) maxHitDistance = dist;
+
+        followBallCamera(dt);
+
+        // ホームランボード直撃判定 (z ≈ -95.1, x: -5.5〜5.5, y: 6.4〜12.0)
+        if (!hitBoardBonus && ballPos.z <= -94.2 && ballPos.z >= -97.5 && Math.abs(ballPos.x) <= 5.8 && ballPos.y >= 6.2 && ballPos.y <= 12.2) {
+            hitBoardBonus = true;
+            isHomeRun = true;
+            playSound('board');
+            spawnFireworks(new THREE.Vector3(ballPos.x, ballPos.y, -94.0));
+            const distM = Math.max(135, Math.round(maxHitDistance + 15));
+            finishPitch('HOMERUN', 'ホームランボード 直撃！！', `特大ボーナス！飛距離 ${distM}m (+4000pts)`, 4000);
+        }
+
+        // フェア判定：ファウルライン（45°）の内側だけ。線上はフェア、少しでも外ならファウル
+        const isFair = ballPos.z < 0 && Math.abs(ballPos.x) <= -ballPos.z + 0.15; // 白線(幅0.22m)の上に落ちればフェア
+        // フェンス到達（95m）：フェンスをまたいだ瞬間の位置・高さで判定する
+        // フェンスは高さ4.2m＋上端の黄色いラバー（〜4.5m）。ボールがラバーより上を通過したらホームラン
+        const prevDist = Math.hypot(_prevBallPos.x, _prevBallPos.z);
+        if (!isHomeRun && currentState === GAME_STATE.HIT && dist >= FENCE_R && prevDist < FENCE_R) {
+            const ft = (FENCE_R - prevDist) / Math.max(0.0001, dist - prevDist);
+            ballPos.lerpVectors(_prevBallPos, ballPos, ft); // ちょうどフェンス上の位置に合わせる
+            ballMesh.position.copy(ballPos);
+            const crossFair = ballPos.z < 0 && Math.abs(ballPos.x) <= -ballPos.z + 0.15;
+            if (crossFair && ballPos.y >= FENCE_TOP_CLEAR) {
+                isHomeRun = true;
+                spawnFireworks(new THREE.Vector3(ballPos.x, ballPos.y + 3, ballPos.z));
+                const estDist = Math.round(FENCE_R + (ballPos.y - 4.2) * 2.2);
+                const title = ballPos.y < 6.8 ? 'ギリギリ ホームラン！！' : 'ホームラン！！';
+                // 打球方向：右打者はライト側(+X)、左打者はレフト側(-X)が逆方向
+                const hrAng = THREE.MathUtils.radToDeg(Math.atan2(ballPos.x, -ballPos.z));
+                const oppoSign = batterSide === 'right' ? 1 : -1;
+                let hrDir = hrAng * oppoSign > 12 ? '逆方向へ流し打ち！ ' : hrAng * oppoSign < -12 ? '引っ張った！ ' : 'センター方向へ！ ';
+                if (Math.abs(hrAng) >= 36) hrDir = `${hrAng < 0 ? 'レフト' : 'ライト'}ポール際へ${hrAng * oppoSign > 0 ? '流し打ち' : '引っ張った'}！ `;
+                finishPitch('HOMERUN', title, `${hrDir}飛距離 ${estDist}m！ (+1000pts)`, 1000);
+            } else if (ballPos.y < FENCE_TOP_CLEAR) {
+                // フェンス（ラバー含む）に当たって跳ね返る（ボールはフェンス手前で止める）
+                const k = 94.6 / FENCE_R;
+                ballPos.x *= k;
+                ballPos.z *= k;
+                ballMesh.position.copy(ballPos);
+                playSound('hit');
+                showLandingMarker(ballPos.x, ballPos.z, crossFair);
+                if (!crossFair) {
+                    finishPitch('MISS', 'ファウル！', 'ファウルゾーンのフェンスに直撃 (1球消費)', 0, 'foul');
+                } else {
+                    const r = judgeHitType(ballPos.x, ballPos.z, 95, true);
+                    finishPitch('HIT', r.title, `${r.desc} (+${r.pts}pts)`, r.pts, r.speech);
+                }
+            }
+        }
+
+        // 地面に着地した時の判定
+        if (currentState === GAME_STATE.HIT && ballPos.y <= 0.05 && hitVel.y < 0) {
+            ballPos.y = 0.05;
+            ballMesh.position.y = 0.05;
+            // 落下地点の距離（ファウル/フェアも落下地点で判定）
+            const finalDist = Math.round(Math.hypot(ballPos.x, ballPos.z));
+            showLandingMarker(ballPos.x, ballPos.z, isFair);
+
+            if (!isFair) {
+                finishPitch('MISS', 'ファウル！', `飛距離 ${finalDist}m (ノーカウント扱い1球消費)`, 0, 'foul');
+            } else if (finalDist >= 95) {
+                finishPitch('HOMERUN', 'ギリギリ ホームラン！！', `飛距離 ${finalDist}m！ (+1000pts)`, 1000);
+            } else if (finalDist >= 22) {
+                const r = judgeHitType(ballPos.x, ballPos.z, finalDist);
+                finishPitch('HIT', r.title, `${r.desc} 飛距離 ${finalDist}m！ (+${r.pts}pts)`, r.pts, r.speech);
+            } else {
+                finishPitch('MISS', 'ボテボテのゴロ…', `飛距離 ${finalDist}m`, 0, 'bote');
+            }
+        }
+    }
+
+    // 4. 花火パーティクル更新
+    for (let i = fireworks.length - 1; i >= 0; i--) {
+        const fw = fireworks[i];
+        fw.life -= dt;
+        fw.vel.y -= 9.8 * dt;
+        fw.mesh.position.addScaledVector(fw.vel, dt);
+        fw.mesh.scale.setScalar(Math.max(0.01, fw.life));
+        if (fw.life <= 0) {
+            scene.remove(fw.mesh);
+            fireworks.splice(i, 1);
+        }
+    }
+
+    if (finalPointMarker) {
+        finalPointMarker.visible = breakPointEnabled &&
+            (currentState === GAME_STATE.WINDUP || currentState === GAME_STATE.PITCHING) && pitchPassTimer < 0;
+    }
+    updateGianExtras(dt);
+    updateTokonEffects(dt, time);
+    renderer.render(scene, camera);
+}
+
+// --- 入力イベント設定 ---
+function updateCursorPositionWithLockOn() {
+    if (!cursorGroup) return;
+    let targetX = rawCursorPos.x;
+    let targetY = rawCursorPos.y;
+
+    // ロックオンONかつ投球中（または投球直前）で、ボール予測マーカーの近くにカーソルがある場合、自動で芯へ微調整する
+    if (lockOnEnabled && (currentState === GAME_STATE.PITCHING || currentState === GAME_STATE.WINDUP) && pitchMarkerMesh) {
+        const mx = pitchMarkerMesh.position.x;
+        const my = pitchMarkerMesh.position.y;
+        const dist = Math.hypot(mx - rawCursorPos.x, my - rawCursorPos.y);
+        const lockRadius = 0.28; // この範囲内にミートカーソルがあれば自動で吸い付くように微調整
+        if (dist < lockRadius) {
+            // 中心に近いほど強く（最大88%）ボールの芯へ補正する
+            const pullStrength = (1 - dist / lockRadius) * 0.88;
+            targetX = THREE.MathUtils.lerp(rawCursorPos.x, mx, pullStrength);
+            targetY = THREE.MathUtils.lerp(rawCursorPos.y, my, pullStrength);
+        }
+    }
+
+    cursorGroup.position.x = targetX;
+    cursorGroup.position.y = targetY;
+    cursorNorm.x = targetX / 0.42;
+    cursorNorm.y = (targetY - 0.92) / 0.42;
+}
+
+function updateCursorFromClientXY(clientX, clientY) {
+    const canvas = document.getElementById('gameCanvas');
+    const rect = canvas.getBoundingClientRect();
+    const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -(((clientY - rect.top) / rect.height) * 2 - 1);
+
+    // マウス操作とカーソルの位置が離れすぎないよう、感度とレンジを最適化
+    const normX = Math.max(-1.35, Math.min(1.35, nx * 1.15));
+    const normY = Math.max(-1.25, Math.min(1.25, ny * 1.12));
+
+    rawCursorPos.x = normX * 0.42;
+    rawCursorPos.y = 0.92 + normY * 0.42;
+
+    updateCursorPositionWithLockOn();
+}
+
+function setupControls() {
+    const canvas = document.getElementById('gameCanvas');
+
+    // マウス操作（マウス移動でカーソル移動、左クリックでバッティング）
+    canvas.addEventListener('mousemove', (e) => {
+        updateCursorFromClientXY(e.clientX, e.clientY);
+    });
+    canvas.addEventListener('mousedown', (e) => {
+        if (e.button === 0) {
+            updateCursorFromClientXY(e.clientX, e.clientY);
+            triggerSwing();
+        }
+    });
+
+    // タッチ操作（ドラッグでカーソル移動、指を離すとバッティング）
+    canvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) {
+            updateCursorFromClientXY(e.touches[0].clientX, e.touches[0].clientY);
+        }
+    }, { passive: true });
+
+    canvas.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) {
+            updateCursorFromClientXY(e.touches[0].clientX, e.touches[0].clientY);
+        }
+    }, { passive: true });
+
+    canvas.addEventListener('touchend', () => {
+        triggerSwing();
+    });
+
+    // 右クリックでミート⇔強振（メニューは出さない）
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('mousedown', (e) => {
+        if (e.button === 2) toggleSwingMode();
+    });
+    document.getElementById('swing-mode-btn').addEventListener('click', toggleSwingMode);
+
+    // キーボード操作（Spaceキーで投球開始、Shiftキーでミート⇔強振）
+    window.addEventListener('keydown', (e) => {
+        if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) {
+            toggleSwingMode();
+        }
+        if (e.code === 'Space') {
+            e.preventDefault();
+            if (currentState === GAME_STATE.IDLE && ballsLeft > 0) {
+                startPitch();
+            }
+        }
+    });
+
+    // UIボタン関連
+    document.getElementById('pitch-btn').addEventListener('click', startPitch);
+    document.getElementById('start-game-btn').addEventListener('click', () => resetGame(null));
+    document.querySelectorAll('.practice-btn').forEach(btn => {
+        btn.addEventListener('click', () => resetGame(btn.dataset.level));
+    });
+
+    // 設定パネル開閉
+    const settingsPanel = document.getElementById('settings-panel');
+    document.getElementById('toggle-settings-btn').addEventListener('click', () => {
+        settingsPanel.classList.toggle('hidden');
+    });
+    document.getElementById('close-settings-btn').addEventListener('click', () => {
+        settingsPanel.classList.add('hidden');
+    });
+
+    // 球速・球種スライダー同期（プレイ中設定＆モーダル設定）
+    const speedSlider = document.getElementById('speed-slider');
+    const modalSpeedSlider = document.getElementById('modal-speed-slider');
+    const pitchSelect = document.getElementById('pitch-type-select');
+    const modalPitchSelect = document.getElementById('modal-pitch-select');
+
+    function syncSpeed(val) {
+        pitchSpeedKmh = parseInt(val, 10);
+        speedSlider.value = pitchSpeedKmh;
+        modalSpeedSlider.value = pitchSpeedKmh;
+        document.getElementById('speed-display').textContent = `${pitchSpeedKmh} km/h`;
+        document.getElementById('modal-speed-val').textContent = `${pitchSpeedKmh} km/h`;
+        drawMachineDisplay();
+    }
+
+    function syncPitchType(val) {
+        selectedPitchType = val;
+        pitchSelect.value = val;
+        modalPitchSelect.value = val;
+    }
+
+    speedSlider.addEventListener('input', (e) => syncSpeed(e.target.value));
+    modalSpeedSlider.addEventListener('input', (e) => syncSpeed(e.target.value));
+    pitchSelect.addEventListener('change', (e) => syncPitchType(e.target.value));
+    modalPitchSelect.addEventListener('change', (e) => syncPitchType(e.target.value));
+
+    // ピッチャー利き腕＆打席の切り替えイベント
+    document.getElementById('pitcher-right-btn').addEventListener('click', () => {
+        pitcherHand = 'right';
+        applyPitcherHand();
+    });
+    document.getElementById('pitcher-left-btn').addEventListener('click', () => {
+        pitcherHand = 'left';
+        applyPitcherHand();
+    });
+    document.getElementById('modal-pitcher-hand').addEventListener('change', (e) => {
+        pitcherHand = e.target.value;
+        applyPitcherHand();
+    });
+
+    document.getElementById('batter-right-btn').addEventListener('click', () => {
+        batterSide = 'right';
+        applyBatterSide();
+    });
+    document.getElementById('batter-left-btn').addEventListener('click', () => {
+        batterSide = 'left';
+        applyBatterSide();
+    });
+    document.getElementById('modal-batter-side').addEventListener('change', (e) => {
+        batterSide = e.target.value;
+        applyBatterSide();
+    });
+
+    // ロックオン（ミートポイント補正）ON/OFF切り替え
+    document.getElementById('lockon-on-btn').addEventListener('click', () => {
+        lockOnEnabled = true;
+        applyLockOnSetting();
+    });
+    document.getElementById('lockon-off-btn').addEventListener('click', () => {
+        lockOnEnabled = false;
+        applyLockOnSetting();
+    });
+    // 変化球ミートポイント表示 ON/OFF切り替え
+    document.getElementById('breakpoint-on-btn').addEventListener('click', () => {
+        breakPointEnabled = true;
+        applyBreakPointSetting();
+    });
+    document.getElementById('breakpoint-off-btn').addEventListener('click', () => {
+        breakPointEnabled = false;
+        applyBreakPointSetting();
+    });
+    document.getElementById('modal-breakpoint').addEventListener('change', (e) => {
+        breakPointEnabled = e.target.value === 'on';
+        applyBreakPointSetting();
+    });
+
+    // すべて燃える闘魂モード ON/OFF切り替え
+    document.getElementById('alltokon-on-btn').addEventListener('click', () => {
+        allTokonEnabled = true;
+        applyAllTokonSetting();
+    });
+    document.getElementById('alltokon-off-btn').addEventListener('click', () => {
+        allTokonEnabled = false;
+        applyAllTokonSetting();
+    });
+    document.getElementById('modal-alltokon').addEventListener('change', (e) => {
+        allTokonEnabled = e.target.value === 'on';
+        applyAllTokonSetting();
+    });
+
+    document.getElementById('modal-lockon').addEventListener('change', (e) => {
+        lockOnEnabled = e.target.value === 'on';
+        applyLockOnSetting();
+    });
+}
+
+function onWindowResize() {
+    const wrapper = document.getElementById('canvas-wrapper');
+    if (!wrapper || !camera || !renderer) return;
+    camera.aspect = wrapper.clientWidth / wrapper.clientHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(wrapper.clientWidth, wrapper.clientHeight);
+}
+
+// 初期化実行
+window.onload = function () {
+    initThree();
+    setupControls();
+    requestAnimationFrame(animate);
+};
+</script>
+</body>
+</html>
