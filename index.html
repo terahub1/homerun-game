@@ -2457,8 +2457,11 @@ function evaluateHit() {
     if (zDiff < -1.45 || zDiff > 1.05) return false;
 
     // クリックした瞬間のボール位置と狙い位置で判定
-    const dx = ballPos.x - swingAim.x;
-    const dy = ballPos.y - swingAim.y;
+    // 当たりの良さ（芯からのずれ）は、ボールがホームベースの上を通る位置（＝白い点線の〇）で測る。
+    // クリックした瞬間のボールの位置で測ると、速い球ではまだ手前・上のほうにあるボールと比べることになり、
+    // カーソルがぴったりでも「ずれた当たり」になってボテボテが増えていた
+    const dx = finalStrikePos.x - swingAim.x;
+    const dy = finalStrikePos.y - swingAim.y;
     const distXY = Math.hypot(dx, dy);
 
     // 当たり判定（ミート=広い / 強振=狭い）
@@ -2476,6 +2479,9 @@ function evaluateHit() {
     const snapScale = distXY > 0.08 ? 0.08 / distXY : 1;
     ballPos.set(swingAim.x + dx * snapScale, swingAim.y + dy * snapScale, 0);
     ballMesh.position.copy(ballPos);
+    // 遅めのタイミング（流し打ち）では、ボールが捕手側へ通り過ぎて非表示になっていることがあるので、必ず表示し直す
+    ballMesh.visible = true;
+    ballShadowMesh.visible = true;
     hitLaunchDelay = Math.max(0, SWING_CONTACT_T - swingTimer);
 
     const accuracy = Math.max(0, 1 - (distXY / maxHitRadius)); // 1.0(真芯) 〜 0.0(バットの先/根元)
@@ -2496,7 +2502,7 @@ function evaluateHit() {
         // 早めなら引っ張り、遅めなら逆方向（流し打ち）へのホームラン
         sprayAngleDeg = pullSign * (-timingRatio * 55) + (dx * 20);
         // ときどきレフト・ライトどちらのポール際へも（闘魂モード中は出やすい）
-        if (Math.random() < (tokonActive ? 0.5 : 0.3)) {
+        if (Math.random() < (tokonActive ? 0.5 : 0.35)) {
             const poleSide = Math.abs(timingRatio) > 0.12
                 ? Math.sign(pullSign * -timingRatio)   // 早め=引っ張り側、遅め=逆方向側のポール
                 : (Math.random() < 0.5 ? -1 : 1);
@@ -2512,6 +2518,11 @@ function evaluateHit() {
         baseExitSpeed = 35 + accuracy * 12 + (currentPitchKmh - 80) * 0.06;
         launchAngleDeg = 33 - (dy / maxHitRadius) * 20;
         sprayAngleDeg = pullSign * (-timingRatio * 34) + (dx * 25);
+        // 強振では、引っ張り・流しのタイミングで、左右どちらのポール際へも大飛球が飛ぶ
+        if (swingMode === 'power' && Math.abs(timingRatio) > 0.15 && Math.random() < 0.3) {
+            const poleSide = Math.sign(pullSign * -timingRatio);
+            sprayAngleDeg = poleSide * (36 + Math.random() * 7);
+        }
     } else if (accuracy >= 0.38) {
         // 中間当たり：ゴロ・ライナー・内野/外野フライ
         baseExitSpeed = 20 + accuracy * 18;
